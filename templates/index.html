@@ -1,0 +1,1493 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartGuard — Multi-Organisation Campus Safety Platform</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}">
+  <link rel="manifest" href="{% static 'manifest.webmanifest' %}">
+  <link rel="apple-touch-icon" href="{% static 'pwa-icon-192.png' %}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="description" content="Multi-organisation campus safety platform with Student & Security Portals, organisation codes, 1-tap SOS, anonymous reporting, AI analytics, and campus maps.">
+  <meta name="theme-color" content="#1a73e8">
+
+  <link rel="stylesheet" href="{% static 'css/leaflet.css' %}">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261205notifs">
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="top-nav" role="banner">
+    <div class="brand-section" onclick="navigateHome()" style="cursor: pointer;" title="SmartGuard Home">
+      <div class="brand-logo-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="M12 8v4"/>
+          <path d="M12 16h.01"/>
+        </svg>
+      </div>
+      <div class="brand-title">
+        <h1>SmartGuard</h1>
+        <span class="brand-subtitle" id="headerOrgSubtitle">Multi-Organisation Campus Safety</span>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs (Shown when user is inside an active organisation) -->
+    <nav class="nav-tabs" id="mainNavTabs" aria-label="Main Navigation" style="display: none;">
+      <button class="nav-tab-btn active" data-target="student" id="navTabStudent">
+        <i data-lucide="bell"></i>
+        <span>SOS &amp; Report</span>
+      </button>
+      <button class="nav-tab-btn" data-target="map" id="navTabMap">
+        <i data-lucide="map"></i>
+        <span>Campus Map</span>
+      </button>
+      {% if show_ai_ui %}
+      <button class="nav-tab-btn" data-target="analytics" id="navTabAnalytics">
+        <i data-lucide="bar-chart-3"></i>
+        <span>Analytics</span>
+      </button>
+      {% endif %}
+      <button class="nav-tab-btn" data-target="command" id="navTabCommand" style="display: none;">
+        <i data-lucide="shield"></i>
+        <span>Security</span>
+        <span class="badge-counter" id="sosActiveBadge" style="display: none;">0</span>
+      </button>
+      <button class="nav-tab-btn" data-target="orgadmin" id="navTabOrgAdmin" style="display: none;">
+        <i data-lucide="building-2"></i>
+        <span>Org Admin</span>
+      </button>
+    </nav>
+
+    <!-- Header Account & Organisation Controls -->
+    <div class="nav-actions">
+      <select id="orgSwitcherSelect" class="org-switcher-select" style="display: none;" aria-label="Switch Organisation" onchange="handleOrgSwitch(this.value)"></select>
+
+      <div class="notif-bell-wrap" id="notifBellWrap" style="display: none;">
+        <button type="button" class="btn-header-demo notif-bell-btn" id="notifBellBtn" onclick="toggleNotificationPanel()" aria-label="Notifications" aria-expanded="false">
+          <i data-lucide="bell"></i>
+          <span>Alerts</span>
+          <span class="notif-unread-badge" id="notifUnreadBadge" style="display: none;">0</span>
+        </button>
+        <div class="notif-panel" id="notifPanel" style="display: none;" role="region" aria-label="Notification History">
+          <div class="notif-panel-header">
+            <div>
+              <strong>Notifications</strong>
+              <div class="notif-open-hint">Keep SmartGuard open to receive emergency alerts.</div>
+            </div>
+            <button type="button" class="notif-mark-all-btn" onclick="markAllNotificationsRead()">Mark all read</button>
+          </div>
+          <div class="notif-list" id="notifList"></div>
+        </div>
+      </div>
+
+      <button type="button" class="btn-header-demo" id="pwaInstallBtn" style="display: none;" title="Install SmartGuard App">
+        <i data-lucide="download"></i>
+        <span>Install App</span>
+      </button>
+
+      <button type="button" class="btn-header-demo" id="createOrgHeaderBtn" style="display: none;" onclick="switchView('create-org')">
+        <i data-lucide="plus-circle"></i>
+        <span>New Org</span>
+      </button>
+
+      <button type="button" class="btn-header-demo" id="authHeaderBtn" onclick="handleAuthHeaderClick()">
+        <i data-lucide="user"></i>
+        <span id="authHeaderLabel">Sign In</span>
+      </button>
+    </div>
+  </header>
+
+  {% if debug_mode %}
+  <!-- Development-Only Quick Switch Bar (Rendered ONLY when DEBUG=True) -->
+  <div id="devQuickTestBar" class="dev-quick-bar">
+    <span class="dev-badge">DEV MODE (TEST DATA)</span>
+    <span style="font-size: 0.76rem; color: var(--text-muted);">1-Click Test Accounts:</span>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('student', 'student')">Karunya Student</button>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('security', 'command')">Karunya Security</button>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('karunya_admin', 'orgadmin')">Karunya Admin</button>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('psg_student', 'student')">PSG Student</button>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('psg_security', 'command')">PSG Security</button>
+    <button type="button" class="dev-switch-btn" onclick="devSwitchUser('superadmin', 'orgadmin')">Super Admin</button>
+  </div>
+  {% endif %}
+
+  <!-- Night Safety Banner -->
+  <div class="night-advisory-banner" id="nightAdvisoryBanner" style="display: none;">
+    <div class="night-advisory-content">
+      <i data-lucide="moon"></i>
+      <span id="nightAdvisoryText"></span>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="main-content">
+
+    <!-- ====================================================
+         0. LANDING PAGE: THREE SEPARATE PORTALS
+         ==================================================== -->
+    <section id="view-landing" class="view-section active" aria-labelledby="headingLanding">
+      <div class="landing-hero">
+        <div class="landing-pill">Multi-Organisation Campus Safety Platform</div>
+        <h2 id="headingLanding">Protect Every Campus, Independently &amp; In Real Time</h2>
+        <p>Choose your role portal below. Students and security officers join an organisation via their admin's joining link.</p>
+      </div>
+
+      <div class="portal-cards-grid">
+        <!-- Student Portal Card -->
+        <div class="glass-panel portal-card portal-student">
+          <div class="portal-icon-wrap" style="background: rgba(59, 130, 246, 0.16); color: #60a5fa;">
+            <i data-lucide="graduation-cap"></i>
+          </div>
+          <h3>Student Login</h3>
+          <p>Trigger instant Normal or Silent SOS alerts, submit anonymous safety reports, view your campus map, and access 24/7 helplines.</p>
+          <ul class="portal-feature-list">
+            <li>Dedicated portal for approved Student accounts</li>
+            <li>Track real-time Security acknowledgement on your SOS</li>
+            <li>Submit anonymous harassment or hazard reports</li>
+          </ul>
+          <div class="portal-actions">
+            <button type="button" class="btn-primary-action" onclick="enterPortal('student')">
+              <i data-lucide="log-in"></i>
+              <span>Student Login</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Security Portal Card -->
+        <div class="glass-panel portal-card portal-security">
+          <div class="portal-icon-wrap" style="background: rgba(239, 68, 68, 0.16); color: #f87171;">
+            <i data-lucide="shield-alert"></i>
+          </div>
+          <h3>Security Login</h3>
+          <p>Monitor organisation-isolated SOS emergencies, acknowledge &amp; dispatch responders, and triage campus incident reports.</p>
+          <ul class="portal-feature-list">
+            <li>Dedicated portal for approved Security Officers</li>
+            <li>Acknowledge, dispatch, and resolve SOS alerts</li>
+            <li>Live patrol GPS markers &amp; incident triage</li>
+          </ul>
+          <div class="portal-actions">
+            <button type="button" class="btn-primary-action" style="background: linear-gradient(135deg, #dc2626, #b91c1c);" onclick="enterPortal('security')">
+              <i data-lucide="shield"></i>
+              <span>Security Login</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Organisation Admin Portal Card -->
+        <div class="glass-panel portal-card portal-admin">
+          <div class="portal-icon-wrap" style="background: rgba(16, 185, 129, 0.16); color: #34d399;">
+            <i data-lucide="building-2"></i>
+          </div>
+          <h3>Organisation Admin Login</h3>
+          <p>Set up your campus workspace, generate Student &amp; Security joining links, approve pending requests, and manage members.</p>
+          <ul class="portal-feature-list">
+            <li>Create Organisation &amp; Admin Account</li>
+            <li>Generate/regenerate Student &amp; Security links</li>
+            <li>Approve, reject, or remove members immediately</li>
+          </ul>
+          <div class="portal-actions">
+            <button type="button" class="btn-primary-action" style="background: linear-gradient(135deg, #059669, #047857);" onclick="enterPortal('orgadmin')">
+              <i data-lucide="building-2"></i>
+              <span>Admin Login</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================
+         0B. DEDICATED AUTH SCREEN (STUDENT / SECURITY / ORG ADMIN)
+         ==================================================== -->
+    <section id="view-auth" class="view-section" aria-labelledby="headingAuth">
+      <div class="auth-center-card glass-panel">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <span class="panel-badge" id="authPortalBadge">Student Login</span>
+          <button type="button" class="btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="switchView('landing')">
+            ← Back to Portals
+          </button>
+        </div>
+
+        <h2 id="headingAuth" style="font-size: 1.35rem; margin-bottom: 0.35rem;">Sign In to SmartGuard</h2>
+        <p id="authSubtitle" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.15rem;">
+          Sign in with your authorised account to access your organisation portal.
+        </p>
+
+        <!-- Sign In Form -->
+        <form id="loginForm">
+          <div class="form-group">
+            <label class="form-label" for="loginUsername">Username</label>
+            <input type="text" id="loginUsername" class="form-input" placeholder="Enter your username" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="loginPassword">Password</label>
+            <input type="password" id="loginPassword" class="form-input" placeholder="Enter your password" required>
+          </div>
+          <div id="loginErrorMsg" class="error-inline" style="display: none;"></div>
+          <button type="submit" class="btn-primary-action" id="loginSubmitBtn">
+            <i data-lucide="log-in"></i>
+            <span>Sign In</span>
+          </button>
+        </form>
+
+        <!-- Admin Onboarding Option (Shown ONLY on Organisation Admin Login) -->
+        <div id="adminCreateOrgOption" style="display: none; margin-top: 1.15rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle);">
+          <div style="font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 0.65rem;">
+            Setting up a brand-new organisation?
+          </div>
+          <button type="button" class="btn-secondary" id="openCreateOrgBtn" style="width: 100%;" onclick="startCreateOrgFlow()">
+            <i data-lucide="building-2"></i>
+            <span>Create Organisation &amp; Admin Account</span>
+          </button>
+        </div>
+
+        {% if debug_mode %}
+        <!-- Test Data Quick Login (DEBUG=True Only) -->
+        <div class="demo-creds-box">
+          <div style="font-weight: 700; color: #cbd5e1; margin-bottom: 0.45rem;">Test Fixture Accounts (DEBUG=True Only — Test Data):</div>
+          <div class="demo-creds-grid">
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('student', 'Student@2026', 'student')">
+              Karunya Student (Test)<br><small>student</small>
+            </button>
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('security', 'SmartGuard@2026', 'security')">
+              Karunya Security (Test)<br><small>security</small>
+            </button>
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('karunya_admin', 'Admin@2026', 'orgadmin')">
+              Karunya Admin (Test)<br><small>karunya_admin</small>
+            </button>
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('psg_security', 'Security@2026', 'security')">
+              PSG Security (Test)<br><small>psg_security</small>
+            </button>
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('psg_student', 'Student@2026', 'student')">
+              PSG Student (Test)<br><small>psg_student</small>
+            </button>
+            <button type="button" class="btn-secondary demo-btn" onclick="quickLogin('superadmin', 'SuperAdmin@2026', 'orgadmin')">
+              Super Admin (Test)<br><small>superadmin</small>
+            </button>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- ====================================================
+         0C. ROLE-LOCKED JOINING LINK SCREEN (?join=TOKEN)
+         ==================================================== -->
+    <section id="view-join-link" class="view-section" aria-labelledby="headingJoinLink">
+      <div class="auth-center-card glass-panel" style="max-width: 560px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <span class="panel-badge" id="joinLinkPortalBadge">Organisation Joining Link</span>
+          <button type="button" class="btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="switchView('landing')">
+            ← Home
+          </button>
+        </div>
+
+        <div id="joinLinkErrorCard" class="error-inline" style="display: none; margin-bottom: 1rem;"></div>
+
+        <div id="joinLinkContentWrap" style="display: none;">
+          <div id="verifiedOrgPreview" class="verified-org-preview" style="display: block; margin-bottom: 1rem;">
+            <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 0.75rem;">
+              <div id="previewOrgLogoWrap" class="org-logo-monogram">SG</div>
+              <div>
+                <h2 id="headingJoinLink" style="font-size: 1.2rem; color: #fff; margin: 0;">--</h2>
+                <div id="previewOrgMeta" style="font-size: 0.8rem; color: var(--text-muted);">--</div>
+              </div>
+            </div>
+            <div style="font-size: 0.84rem; color: var(--text-secondary);">
+              <strong>Assigned Role (Locked by Link):</strong>
+              <span id="joinLinkRoleBadge" class="badge-category">STUDENT</span>
+              <div style="margin-top: 0.35rem; color: #fde68a;">
+                Submitting creates a <strong>PENDING</strong> joining request. An Organisation Admin must approve your request before dashboard access is enabled.
+              </div>
+            </div>
+          </div>
+
+          <!-- Register vs Existing Account Toggle -->
+          <div class="filter-pills-row" style="margin-bottom: 1rem;">
+            <button type="button" class="filter-btn active" id="joinModeRegisterBtn" onclick="setJoinLinkMode('register')">Create New Account</button>
+            <button type="button" class="filter-btn" id="joinModeLoginBtn" onclick="setJoinLinkMode('login')">Sign In to Existing Account</button>
+          </div>
+
+          <form id="joinLinkSubmitForm">
+            <div id="joinRegisterExtraFields">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label" for="joinFullNameInput">Full Name *</label>
+                  <input type="text" id="joinFullNameInput" class="form-input" placeholder="e.g. Aarav Menon">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="joinPhoneInput">Phone Number (Optional)</label>
+                  <input type="tel" id="joinPhoneInput" class="form-input" placeholder="+91 98765 43210">
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="joinIdInput">Student / Officer ID (Optional)</label>
+                <input type="text" id="joinIdInput" class="form-input" placeholder="e.g. URK24CS001">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="joinUsernameInput">Username *</label>
+                <input type="text" id="joinUsernameInput" class="form-input" placeholder="Choose or enter username" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="joinPasswordInput">Password *</label>
+                <input type="password" id="joinPasswordInput" class="form-input" placeholder="Minimum 8 characters" required>
+              </div>
+            </div>
+
+            <div id="joinLinkFormError" class="error-inline" style="display: none;"></div>
+            <button type="submit" class="btn-primary-action" id="joinLinkSubmitBtn">
+              <i data-lucide="send"></i>
+              <span>Submit Joining Request</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================
+         0C2. PENDING APPROVAL SCREEN
+         ==================================================== -->
+    <section id="view-pending-approval" class="view-section" aria-labelledby="headingPendingApproval">
+      <div class="auth-center-card glass-panel" style="max-width: 540px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <span class="panel-badge" style="background: rgba(245,158,11,0.18); color: #fde68a;">Pending Admin Approval</span>
+        </div>
+        <h2 id="headingPendingApproval" style="font-size: 1.35rem; margin-bottom: 0.45rem;">Waiting for Organisation Approval</h2>
+        <p style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 1rem;">
+          Your joining request is currently <strong>PENDING</strong>. Dashboard features, SOS alerts, incident reporting, and campus maps remain locked until an Organisation Administrator approves your request.
+        </p>
+        <div id="pendingApprovalsBox" style="margin-bottom: 1.15rem;"></div>
+        <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+          <button type="button" class="btn-primary-action" style="flex: 1;" onclick="refreshPendingApprovalStatus()">
+            <i data-lucide="refresh-cw"></i>
+            <span>Check Approval Status</span>
+          </button>
+          <button type="button" class="btn-secondary" onclick="handleAuthHeaderClick()">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================
+         0D. CREATE ORGANISATION & FIRST ADMIN ACCOUNT SCREEN
+         ==================================================== -->
+    <section id="view-create-org" class="view-section" aria-labelledby="headingCreateOrg">
+      <div class="auth-center-card glass-panel" style="max-width: 640px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <span class="panel-badge">Admin Onboarding</span>
+          <button type="button" class="btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="cancelJoinOrCreate()">
+            Back
+          </button>
+        </div>
+
+        <h2 id="headingCreateOrg" style="font-size: 1.35rem; margin-bottom: 0.35rem;">Create Organisation &amp; Admin Account</h2>
+        <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.15rem;">
+          Set up your isolated campus organisation and its initial Administrator account. Student and Security joining links are created automatically.
+        </p>
+
+        <form id="createOrgForm" enctype="multipart/form-data">
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.6rem;">1. Organisation Details</div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label" for="orgNameInput">Organisation Name *</label>
+              <input type="text" id="orgNameInput" name="org_name" class="form-input" placeholder="e.g. Greenfield University" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="orgTypeInput">Institution Type</label>
+              <select id="orgTypeInput" name="organisation_type" class="form-select">
+                <option value="UNIVERSITY">University</option>
+                <option value="COLLEGE">College</option>
+                <option value="SCHOOL">School</option>
+                <option value="INSTITUTE">Educational Institute</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="orgAddressInput">Campus Address</label>
+            <input type="text" id="orgAddressInput" name="address" class="form-input" placeholder="Street, City, State">
+          </div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label" for="orgLatInput">Campus Latitude</label>
+              <input type="number" step="any" id="orgLatInput" name="latitude" class="form-input" value="12.9716" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="orgLngInput">Campus Longitude</label>
+              <input type="number" step="any" id="orgLngInput" name="longitude" class="form-input" value="77.5946" required>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label" for="orgEmailInput">Organisation Email</label>
+              <input type="email" id="orgEmailInput" name="contact_email" class="form-input" placeholder="safety@campus.edu">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="orgPhoneInput">Organisation Phone</label>
+              <input type="tel" id="orgPhoneInput" name="contact_phone" class="form-input" placeholder="+91 422 261 4300">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="orgLogoInput">Organisation Logo (Optional)</label>
+            <input type="file" id="orgLogoInput" name="logo" accept="image/*" class="form-input">
+          </div>
+
+          <div id="createOrgAdminCredsSection">
+            <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin: 1rem 0 0.6rem; padding-top: 0.85rem; border-top: 1px solid var(--border-subtle);">2. First Organisation Admin Account</div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="setupAdminFullNameInput">Admin Full Name *</label>
+                <input type="text" id="setupAdminFullNameInput" name="full_name" class="form-input" placeholder="e.g. Dr. Meera Nair">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="setupAdminUsernameInput">Admin Username *</label>
+                <input type="text" id="setupAdminUsernameInput" name="username" class="form-input" placeholder="Choose admin username">
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="setupAdminPasswordInput">Admin Password *</label>
+                <input type="password" id="setupAdminPasswordInput" name="password" class="form-input" placeholder="Minimum 8 characters">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="setupAdminConfirmInput">Confirm Password *</label>
+                <input type="password" id="setupAdminConfirmInput" name="confirm_password" class="form-input" placeholder="Re-enter password">
+              </div>
+            </div>
+          </div>
+
+          <div id="createOrgError" class="error-inline" style="display: none;"></div>
+          <button type="submit" class="btn-primary-action" id="createOrgSubmitBtn">
+            <i data-lucide="building-2"></i>
+            <span>Create Organisation &amp; Admin Account</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ====================================================
+         1. STUDENT / MEMBER VIEW: GOOGLE CLASSROOM STYLE
+         ==================================================== -->
+    <section id="view-student" class="view-section" aria-labelledby="headingStudent">
+      <h2 id="headingStudent" class="sr-only">Student Campus Safety Dashboard</h2>
+
+      <!-- Compact Campus Identity Header -->
+      <div id="studentOrgBanner" class="sg-card org-identity-bar sg-org-bar"></div>
+
+      <!-- Calm Default Safety Status Strip (Hidden when an SOS alert is active) -->
+      <div id="studentAllClearBar" class="sg-all-clear-bar" role="status">
+        <div class="sg-all-clear-dot" aria-hidden="true"></div>
+        <div>
+          <strong>Safety Status: All Clear</strong>
+          <span>Tap the red SOS button below if you need immediate security help.</span>
+        </div>
+      </div>
+
+      <!-- Live Emergency Response Status & 4-Step Progress -->
+      <div id="mySosStatusBanner" class="sg-card sg-sos-status-card" style="display: none;"></div>
+
+      <div class="sg-student-grid">
+
+        <!-- Left Column: Emergency SOS & Live Location Sharing -->
+        <div class="sg-card sg-sos-hero-card">
+          <div class="sg-card-header-center">
+            <span class="sg-section-kicker">Emergency Help</span>
+            <h3>Need Immediate Security Help?</h3>
+            <p class="sg-muted-lead">Tap the red SOS button to alert your campus security team right away.</p>
+          </div>
+
+          <div class="sos-type-selector sg-mode-pills" role="group" aria-label="SOS Mode">
+            <button type="button" class="sos-type-pill active" data-type="ONE_TAP">Normal SOS</button>
+            <button type="button" class="sos-type-pill" data-type="SILENT">Silent SOS</button>
+          </div>
+          <p id="sosModeHint" class="sg-mode-hint">Sends an alert to campus security with sound.</p>
+
+          <div class="sos-button-wrapper sg-sos-btn-wrap">
+            <div class="sos-radar-wave sg-sos-ring"></div>
+            <button type="button" class="btn-giant-sos sg-btn-sos" id="giantSosBtn" aria-label="Trigger Emergency SOS Alert">
+              <i data-lucide="bell-ring" aria-hidden="true"></i>
+              <span class="sos-text">SOS</span>
+              <span class="sos-subtext">Tap For Help</span>
+            </button>
+          </div>
+
+          <!-- Optional Emergency Description & Photo Attachment -->
+          <div class="form-group" style="text-align: left; margin-top: 0.5rem; margin-bottom: 0.75rem;">
+            <label class="form-label" for="sosNoteInput" style="font-size: 0.8rem;">What is happening? (Optional)</label>
+            <input type="text" id="sosNoteInput" class="form-input" maxlength="300" placeholder="e.g. Need medical help near Hostel Gate">
+          </div>
+
+          <div class="sg-photo-attach-wrap">
+            <input type="file" id="sosPhotoInput" accept="image/jpeg,image/png,image/webp,image/gif" style="display: none;">
+            <button type="button" id="sosAttachPhotoBtn" class="sg-btn-outline">
+              <i data-lucide="camera" style="width: 15px; height: 15px;"></i>
+              <span>Attach Photo (Optional)</span>
+            </button>
+            <div id="sosPhotoPreviewRow" class="sg-photo-preview-pill" style="display: none;">
+              <img id="sosPhotoThumb" src="" alt="Emergency photo preview">
+              <span id="sosPhotoName"></span>
+              <button type="button" id="sosRemovePhotoBtn" aria-label="Remove attached photo">Remove</button>
+            </div>
+          </div>
+
+          <!-- Consent Notice -->
+          <p id="sosConsentNotice" style="font-size: 0.76rem; color: var(--text-muted); margin: 0.65rem 0 0.85rem; line-height: 1.4;">
+            By pressing SOS, you consent to sharing your live location and any attached photo with your campus Security team and Admins to respond to your emergency.
+          </p>
+
+          <!-- SOS Failure / Retry Banner -->
+          <div id="sosSendErrorBanner" class="sg-sos-error-banner" style="display: none;" role="alert">
+            <div id="sosSendErrorText" style="font-weight: 600; margin-bottom: 0.5rem;">Not sent. Try again or call campus emergency number.</div>
+            <div style="display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap;">
+              <button type="button" class="btn-primary-action" id="sosRetryBtn" style="width: auto; padding: 0.45rem 0.9rem; font-size: 0.82rem;" onclick="retryFailedSos()">
+                Try Again
+              </button>
+              <a id="sosErrorCallLink" href="#" class="sg-btn-outline" style="display: none; text-decoration: none;">
+                Call Campus Security
+              </a>
+            </div>
+          </div>
+
+          <!-- Call Campus Security Button (uses org.campus_emergency_phone) -->
+          <div style="margin-bottom: 0.9rem;">
+            <a id="callCampusSecurityBtn" href="#" class="sg-call-security-btn" style="display: none;">
+              <i data-lucide="phone-call" style="width: 16px; height: 16px;"></i>
+              <span id="callCampusSecurityLabel">Call Campus Security</span>
+            </a>
+            <div id="callCampusSecurityUnset" style="display: none; font-size: 0.78rem; color: var(--text-muted);">
+              Campus security phone number has not been set by your admin yet.
+            </div>
+          </div>
+
+          <!-- Clear Location & GPS Sharing Status -->
+          <div class="sg-gps-card">
+            <div class="sg-gps-header">
+              <span class="sg-gps-title">
+                <i data-lucide="map-pin" style="width: 15px; height: 15px;"></i>
+                Your Campus Location
+              </span>
+              <span id="gpsSharingBadge" class="sg-gps-badge off">Location Sharing: Off</span>
+            </div>
+
+            <div id="detectedLocationText" class="sg-detected-loc">
+              <span class="loc-zone">Detecting location...</span>
+            </div>
+
+            <label class="sg-gps-toggle-row" for="liveGpsShareToggle">
+              <input type="checkbox" id="liveGpsShareToggle" class="sg-switch-input">
+              <span class="sg-gps-toggle-text">
+                <strong>Share live location during active SOS</strong>
+                <small id="lastGpsSyncLabel">Starts when SOS is active; stops when it ends</small>
+              </span>
+            </label>
+
+            <p style="font-size: 0.75rem; color: var(--text-muted); margin: 0.45rem 0 0; line-height: 1.4;">
+              Keep this screen open while sharing your live location. Keep SmartGuard open to receive emergency alerts.
+            </p>
+
+            <button type="button" id="devSimGpsMoveBtn" class="dev-switch-btn sg-dev-gps-btn" style="display: none;" onclick="simulateDevGpsMove()">
+              Simulate GPS Move
+            </button>
+
+            <div id="gpsStatusNotice" role="status" class="sg-gps-notice" style="display: none;"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Campus Map + Simple Safety Report Form -->
+        <div class="sg-student-right-col">
+
+          <!-- Campus Map Card showing student's live location -->
+          <div class="sg-card sg-map-card">
+            <div class="sg-card-header">
+              <div>
+                <h3 class="sg-card-title">
+                  <i data-lucide="map" style="width: 18px; height: 18px;"></i>
+                  Campus Location Map
+                </h3>
+                <p class="sg-card-sub">Shows your location, campus areas, and active security patrols.</p>
+              </div>
+              <button type="button" class="sg-btn-link" onclick="switchView('map')">
+                Full Map
+              </button>
+            </div>
+            <div id="studentCampusMap" class="sg-student-map" role="region" aria-label="Student Campus Location Map"></div>
+            <div class="sg-map-legend">
+              <span><i class="sg-dot-you"></i> Your Location</span>
+              <span><i class="sg-dot-sec"></i> Security Patrol</span>
+              <span><i class="sg-dot-zone"></i> Campus Areas</span>
+            </div>
+          </div>
+
+          <!-- Simple Safety Report Form -->
+          <div class="sg-card sg-report-card">
+            <div class="sg-card-header" style="margin-bottom: 0.9rem;">
+              <div>
+                <h3 class="sg-card-title">
+                  <i data-lucide="file-warning" style="width: 18px; height: 18px;"></i>
+                  Report a Safety Issue
+                </h3>
+                <p class="sg-card-sub">Takes under 15 seconds. Sent directly to your campus security.</p>
+              </div>
+            </div>
+
+            <form id="incidentReportForm" enctype="multipart/form-data">
+              {% csrf_token %}
+
+              <div class="form-group">
+                <label class="form-label" for="incidentTitle">1. What happened? *</label>
+                <input type="text" id="incidentTitle" name="title" class="form-input" placeholder="e.g. Broken streetlight, suspicious activity, medical help" required>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="incidentDescription">2. Short details *</label>
+                <textarea id="incidentDescription" name="description" class="form-textarea" style="min-height: 78px;" placeholder="Describe what happened so security knows how to help..." required></textarea>
+              </div>
+
+              {% if show_ai_ui %}
+              <!-- Subtle Plain Category Helper (Hidden when SHOW_AI_AND_ANALYTICS_UI=False) -->
+              <div id="aiLivePreviewBadge" class="sg-category-suggestion" style="display: none;">
+                <span>Suggested type: <strong id="aiCategoryVal">--</strong> • Priority: <strong id="aiSeverityVal">MEDIUM</strong></span>
+                <span class="sr-only" id="aiConfidenceVal">--%</span>
+                <span class="sr-only" id="aiConfidenceBar"></span>
+                <span class="sr-only" id="aiRecommendedActionVal">--</span>
+              </div>
+              {% endif %}
+
+              <div class="form-group">
+                <label class="form-label" for="incidentZoneSelect">3. Campus area</label>
+                <select id="incidentZoneSelect" name="zone" class="form-select"></select>
+              </div>
+
+              <label class="anon-toggle-card sg-anon-card" for="incidentAnonymousCheck">
+                <input type="checkbox" id="incidentAnonymousCheck" name="is_anonymous">
+                <span>
+                  <strong>Report Anonymously</strong>
+                  <small>Hides your name, phone number, and exact location from public views.</small>
+                </span>
+              </label>
+
+              <div class="form-group" style="margin-bottom: 0.85rem;">
+                <label class="form-label">4. Add photo (optional)</label>
+                <div class="file-upload-zone sg-upload-box" id="fileUploadZone">
+                  <i data-lucide="camera" class="upload-icon" style="width: 20px; height: 20px; margin-bottom: 0;"></i>
+                  <div class="upload-text">Tap to attach a photo</div>
+                  <input type="file" id="incidentEvidenceFile" name="image_evidence" accept="image/*" style="display: none;">
+                  <div class="file-preview" id="filePreview">
+                    <img id="previewImg" src="" alt="Thumbnail">
+                    <span id="previewFileName"></span>
+                  </div>
+                </div>
+              </div>
+
+              <details class="optional-details sg-optional-details">
+                <summary>+ Add room number or contact info (optional)</summary>
+                <div class="optional-details-body">
+                  <div class="form-group">
+                    <label class="form-label" for="incidentLocationDetail">Room or Landmark</label>
+                    <input type="text" id="incidentLocationDetail" name="location_detail" class="form-input" placeholder="e.g. Room 204, Staircase B">
+                  </div>
+
+                  <div class="grid-2" id="reporterIdentityRow" style="margin-bottom: 0;">
+                    <div class="form-group" style="margin-bottom: 0;">
+                      <label class="form-label" for="incidentReporterName">Your Name</label>
+                      <input type="text" id="incidentReporterName" name="reporter_name" class="form-input" placeholder="Optional">
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                      <label class="form-label" for="incidentReporterPhone">Phone Number</label>
+                      <input type="tel" id="incidentReporterPhone" name="reporter_phone" class="form-input" placeholder="Optional">
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <button type="submit" class="btn-primary-action sg-submit-btn" id="submitIncidentBtn" style="margin-top: 1rem;">
+                <i data-lucide="send"></i>
+                <span>Send Report</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Bottom Row: Campus Helplines & My Submitted Reports -->
+      <div class="grid-2 sg-student-bottom">
+        <div class="sg-card">
+          <div class="sg-card-header" style="margin-bottom: 0.75rem;">
+            <div>
+              <h3 class="sg-card-title">
+                <i data-lucide="phone" style="width: 18px; height: 18px;"></i>
+                Emergency Contacts
+              </h3>
+              <p class="sg-card-sub">24/7 campus helplines for direct calls.</p>
+            </div>
+          </div>
+          <div id="contactsGrid" class="contacts-grid"></div>
+        </div>
+
+        <div class="sg-card">
+          <div class="sg-card-header" style="margin-bottom: 0.75rem;">
+            <div>
+              <h3 class="sg-card-title">
+                <i data-lucide="history" style="width: 18px; height: 18px;"></i>
+                My Submitted Reports
+              </h3>
+              <p class="sg-card-sub">Track status updates on your reports.</p>
+            </div>
+          </div>
+          <div id="studentRecentIncidents"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================
+         2. CAMPUS SAFETY MAP VIEW
+         ==================================================== -->
+    <section id="view-map" class="view-section" aria-labelledby="headingMap">
+      <h2 id="headingMap" class="sr-only">Organisation Campus Safety Map</h2>
+
+      <div class="map-view-container">
+        <div class="map-card-wrapper">
+          <div class="map-floating-overlay">
+            <button type="button" class="map-control-btn" id="btnPlaceStudentMarker" onclick="toggleMarkerPlacementMode('STUDENT')">
+              + Student Marker
+            </button>
+            <button type="button" class="map-control-btn" id="btnPlaceSecurityMarker" style="display: none;" onclick="toggleMarkerPlacementMode('SECURITY')">
+              + Security Marker
+            </button>
+            <button type="button" class="map-control-btn" id="btnUseMyGpsMarker" onclick="placeGpsMarker()">
+              📍 Pin My GPS
+            </button>
+          </div>
+          <div id="mapPlacementHint" class="map-placement-hint" style="display: none;">
+            <span id="mapPlacementHintText">Click anywhere on the OpenStreetMap to place marker</span>
+            <button type="button" onclick="toggleMarkerPlacementMode(null)" style="background:none;border:none;color:#fca5a5;font-weight:700;cursor:pointer;margin-left:0.5rem;">Cancel</button>
+          </div>
+          <div id="campusMap" role="region" aria-label="Campus OpenStreetMap"></div>
+        </div>
+
+        <div class="glass-panel map-inspector-panel">
+          <div class="panel-header" style="margin-bottom: 0;">
+            <div class="panel-title">
+              <i data-lucide="map-pin"></i>
+              <h3>Zone &amp; Markers</h3>
+            </div>
+            <span class="panel-badge" id="mapOrgBadge">OSM Live</span>
+          </div>
+
+          <div>
+            <h4 id="inspectorZoneName" style="font-size: 1.15rem; color: #fff;">Select a Campus Area</h4>
+            <div id="inspectorZoneCode" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">Tap any circle on the map</div>
+          </div>
+
+          {% if show_ai_ui %}
+          <div style="text-align: center; padding: 0.25rem 0;">
+            <div id="inspectorRiskLevel" class="risk-level-tag risk-low">SAFE • LOW RISK</div>
+            <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.4rem;">
+              Risk Score: <strong id="inspectorRiskScore" style="color: #fff;">--%</strong>
+            </div>
+          </div>
+          {% endif %}
+
+          <div class="inspector-stats-box">
+            <div class="inspector-stat-row">
+              <span>Lighting</span>
+              <strong id="inspectorLighting">--/5</strong>
+            </div>
+            <div class="inspector-stat-row">
+              <span>Open / Total Reports</span>
+              <strong id="inspectorIncidentCount">0 / 0</strong>
+            </div>
+          </div>
+
+          {% if show_ai_ui %}
+          <div class="inspector-reasons-box">
+            <strong>Why this rating?</strong>
+            <ul id="inspectorRiskReasons">
+              <li>Select a zone to see details.</li>
+            </ul>
+          </div>
+
+          <div class="hour-simulator-box">
+            <div class="sim-slider-label">
+              <span>Preview Time of Day</span>
+              <span class="sim-hour-val" id="simHourDisplay">Live Now</span>
+            </div>
+            <input type="range" id="simHourSlider" class="sim-slider" min="0" max="23" value="12" aria-label="Preview time of day">
+          </div>
+
+          <div class="inspector-tip-box">
+            <strong>Safety Tip:</strong>
+            <div id="inspectorAdvisoryText" style="margin-top: 0.2rem;">Tap any zone circle on the map.</div>
+          </div>
+          {% endif %}
+
+          <!-- Live Student & Security Location Markers Panel -->
+          <div class="inspector-reasons-box">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem;">
+              <strong style="margin: 0;">Student &amp; Security Markers</strong>
+              <span style="font-size: 0.72rem; color: var(--text-muted);" id="mapMarkersCount">0</span>
+            </div>
+            <div id="mapMarkersSummaryList" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 170px; overflow-y: auto;"></div>
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); font-size: 0.72rem; color: var(--text-muted);">
+              <span>🔵 Student</span>
+              <span>🛡️ Security</span>
+              <span>🚨 Active SOS</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    {% if show_ai_ui %}
+    <!-- ====================================================
+         3. ANALYTICS VIEW (Hidden when SHOW_AI_AND_ANALYTICS_UI=False)
+         ==================================================== -->
+    <section id="view-analytics" class="view-section" aria-labelledby="headingAnalytics">
+      <h2 id="headingAnalytics" class="sr-only">Organisation Safety Analytics</h2>
+
+      <div class="grid-4" style="margin-bottom: 1.25rem;">
+        <div class="glass-panel kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Most Reported Zone</span>
+            <div class="kpi-icon-wrap" style="background: rgba(239, 68, 68, 0.15); color: #f87171;">
+              <i data-lucide="map-pin"></i>
+            </div>
+          </div>
+          <div class="kpi-val" id="kpiTopZone" style="font-size: 1.05rem; color: #fff;">--</div>
+        </div>
+
+        <div class="glass-panel kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Top Category</span>
+            <div class="kpi-icon-wrap" style="background: rgba(59, 130, 246, 0.15); color: #60a5fa;">
+              <i data-lucide="layers"></i>
+            </div>
+          </div>
+          <div class="kpi-val" id="kpiTopCategory" style="font-size: 1.05rem; color: #fff;">--</div>
+        </div>
+
+        <div class="glass-panel kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">High-Risk Time</span>
+            <div class="kpi-icon-wrap" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24;">
+              <i data-lucide="clock"></i>
+            </div>
+          </div>
+          <div class="kpi-val" id="kpiPeakTime" style="font-size: 1.05rem; color: #fbbf24;">--</div>
+        </div>
+
+        <div class="glass-panel kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Avg. Resolution</span>
+            <div class="kpi-icon-wrap" style="background: rgba(16, 185, 129, 0.15); color: #34d399;">
+              <i data-lucide="timer"></i>
+            </div>
+          </div>
+          <div class="kpi-val" id="kpiAvgResolution" style="font-size: 1.4rem; color: #34d399;">N/A</div>
+          <div class="kpi-subtext" id="kpiResolutionRateSub">Resolution rate: 0%</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="glass-panel chart-card">
+          <div class="panel-header" style="margin-bottom: 0.75rem;">
+            <div class="panel-title">
+              <i data-lucide="map"></i>
+              <h3>Reports by Campus Zone</h3>
+            </div>
+          </div>
+          <div class="chart-canvas-wrapper">
+            <canvas id="chartZoneIncidents"></canvas>
+          </div>
+        </div>
+
+        <div class="glass-panel chart-card">
+          <div class="panel-header" style="margin-bottom: 0.75rem;">
+            <div class="panel-title">
+              <i data-lucide="pie-chart"></i>
+              <h3>Incident Categories</h3>
+            </div>
+          </div>
+          <div class="chart-canvas-wrapper">
+            <canvas id="chartCategoryBreakdown"></canvas>
+          </div>
+        </div>
+
+        <div class="glass-panel chart-card">
+          <div class="panel-header" style="margin-bottom: 0.75rem;">
+            <div class="panel-title">
+              <i data-lucide="moon"></i>
+              <h3>High-Risk Time Periods</h3>
+            </div>
+          </div>
+          <div class="chart-canvas-wrapper">
+            <canvas id="chartTimePeriods"></canvas>
+          </div>
+        </div>
+
+        <div class="glass-panel chart-card">
+          <div class="panel-header" style="margin-bottom: 0.75rem;">
+            <div class="panel-title">
+              <i data-lucide="activity"></i>
+              <h3>Zone Risk Score (%)</h3>
+            </div>
+          </div>
+          <div class="chart-canvas-wrapper">
+            <canvas id="chartZoneRiskComparison"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- ====================================================
+         4. SECURITY OFFICER DASHBOARD VIEW (GOOGLE CLASSROOM STYLE)
+         ==================================================== -->
+    <section id="view-command" class="view-section" aria-labelledby="headingSecurity">
+      <h2 id="headingSecurity" class="sr-only">Security Officer Dashboard</h2>
+
+      <!-- Compact Campus Security Header -->
+      <div id="securityOrgBanner" class="sg-card org-identity-bar sg-org-bar"></div>
+
+      <!-- Calm All-Clear Bar (Shown when zero active SOS alerts) -->
+      <div id="securityAllClearBar" class="sg-all-clear-bar" role="status">
+        <div class="sg-all-clear-dot" aria-hidden="true"></div>
+        <div>
+          <strong>All Clear — No Active Emergency Alerts</strong>
+          <span>Keep SmartGuard open to receive emergency alerts. Incoming SOS alerts and live GPS updates appear here immediately.</span>
+        </div>
+      </div>
+
+      <!-- Immediate Active SOS Emergency Alerts Stream -->
+      <div class="sg-card sg-sec-sos-panel" id="activeSosAlarmPanel" style="display: none;">
+        <div class="sg-sec-sos-header">
+          <div class="sg-sec-sos-title">
+            <i data-lucide="alert-triangle" style="width: 18px; height: 18px;"></i>
+            <span>Active Emergency Alerts</span>
+          </div>
+          <span class="sg-sec-urgent-pill">Needs Attention</span>
+        </div>
+        <div class="sos-alerts-stream" id="sosAlertsStream"></div>
+      </div>
+
+      <!-- Summary Counters -->
+      <div class="grid-3 sg-kpi-row">
+        <div class="sg-card kpi-card sg-kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Active SOS</span>
+            <div class="kpi-icon-wrap sg-kpi-icon-red">
+              <i data-lucide="bell"></i>
+            </div>
+          </div>
+          <div class="kpi-val sg-kpi-val-red" id="kpiActiveSos">0</div>
+        </div>
+
+        <div class="sg-card kpi-card sg-kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Pending Reports</span>
+            <div class="kpi-icon-wrap sg-kpi-icon-amber">
+              <i data-lucide="clock"></i>
+            </div>
+          </div>
+          <div class="kpi-val sg-kpi-val-amber" id="kpiPending">0</div>
+        </div>
+
+        <div class="sg-card kpi-card sg-kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-title">Resolved</span>
+            <div class="kpi-icon-wrap sg-kpi-icon-green">
+              <i data-lucide="check-circle-2"></i>
+            </div>
+          </div>
+          <div class="kpi-val sg-kpi-val-green" id="kpiResolved">0</div>
+        </div>
+      </div>
+
+      <!-- Main Two-Column Dispatch Layout: Incidents + Live Dispatch Map -->
+      <div class="sg-security-grid">
+
+        <!-- Left: Incident Reports Queue -->
+        <div class="sg-card">
+          <div class="sg-card-header" style="flex-wrap: wrap;">
+            <div>
+              <h3 class="sg-card-title">
+                <i data-lucide="shield-check" style="width: 18px; height: 18px;"></i>
+                Incident Reports Queue
+              </h3>
+              <p class="sg-card-sub">Review student descriptions, locations, and photos to dispatch help.</p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+              <button type="button" class="btn-header-demo" id="seedDemoBtn">
+                <i data-lucide="database"></i>
+                <span>Seed Org Demo</span>
+              </button>
+              <button type="button" class="btn-header-demo" id="refreshFeedBtn">
+                <i data-lucide="refresh-cw"></i>
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="triage-controls sg-sec-controls" style="margin-bottom: 0.9rem;">
+            <div class="filter-pills-row sg-sec-filters">
+              <button type="button" class="filter-btn active" data-filter="ALL">All</button>
+              <button type="button" class="filter-btn" data-filter="PENDING">Pending</button>
+              <button type="button" class="filter-btn" data-filter="DISPATCHED">Dispatched</button>
+              <button type="button" class="filter-btn" data-filter="RESOLVED">Resolved</button>
+            </div>
+            <div class="search-input-wrap sg-sec-search">
+              <i data-lucide="search"></i>
+              <input type="text" id="incidentSearchInput" placeholder="Search incidents or zones...">
+            </div>
+          </div>
+
+          <div class="table-responsive sg-sec-table-wrap">
+            <table class="incident-table sg-sec-table" aria-label="Incident Triage Table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Incident</th>
+                  <th>Category</th>
+                  <th>Location</th>
+                  <th>Priority</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="incidentsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Live Campus Dispatch Map -->
+        <div class="sg-card sg-sec-map-card">
+          <div class="sg-card-header">
+            <div>
+              <h3 class="sg-card-title">
+                <i data-lucide="map" style="width: 18px; height: 18px;"></i>
+                Live Dispatch Map
+              </h3>
+              <p class="sg-card-sub">Shows active SOS pins, live student locations, and officer patrols.</p>
+            </div>
+            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+              <button type="button" class="sg-btn-outline" style="padding: 0.32rem 0.7rem; font-size: 0.75rem;" onclick="placeGpsMarker()">
+                Pin My GPS
+              </button>
+              <button type="button" class="sg-btn-link" onclick="switchView('map')">
+                Full Map
+              </button>
+            </div>
+          </div>
+          <div id="securityCampusMap" class="sg-security-map" role="region" aria-label="Security Live Campus Map"></div>
+          <div class="sg-map-legend">
+            <span><i class="sg-dot-sos"></i> Active SOS</span>
+            <span><i class="sg-dot-you"></i> Student GPS</span>
+            <span><i class="sg-dot-sec"></i> Security Patrol</span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ====================================================
+         5. ORGANISATION ADMIN & MANAGEMENT VIEW
+         ==================================================== -->
+    <section id="view-orgadmin" class="view-section" aria-labelledby="headingOrgAdmin">
+      <h2 id="headingOrgAdmin" class="sr-only">Organisation Management Dashboard</h2>
+
+      <!-- Organisation Header Card -->
+      <div id="orgAdminOverviewCard" class="glass-panel org-identity-bar" style="margin-bottom: 1.25rem;"></div>
+
+      <!-- Unacknowledged SOS Indicator Banner -->
+      <div id="orgAdminUnackSosBanner" style="display: none; margin-bottom: 1.25rem;"></div>
+
+      <!-- Org Admin Sub-Navigation -->
+      <div class="filter-pills-row" style="margin-bottom: 1.25rem; flex-wrap: wrap;">
+        <button type="button" class="filter-btn active" data-orgtab="invites" onclick="switchOrgAdminSubtab('invites')">Joining Links</button>
+        <button type="button" class="filter-btn" data-orgtab="members" onclick="switchOrgAdminSubtab('members')">Requests &amp; Members</button>
+        <button type="button" class="filter-btn" data-orgtab="sos" onclick="switchOrgAdminSubtab('sos')">SOS Alerts &amp; Activity</button>
+        <button type="button" class="filter-btn" data-orgtab="zones" onclick="switchOrgAdminSubtab('zones')">Zones &amp; Contacts</button>
+        <button type="button" class="filter-btn" data-orgtab="settings" onclick="switchOrgAdminSubtab('settings')">Org Profile</button>
+        <button type="button" class="filter-btn" data-orgtab="audit" onclick="switchOrgAdminSubtab('audit')">Audit Logs</button>
+      </div>
+
+      <!-- Subtab 1: Role-Locked Joining Links -->
+      <div id="orgSubtab-invites" class="org-subtab active">
+        <div class="grid-2">
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 0.75rem;">
+              <div class="panel-title">
+                <i data-lucide="graduation-cap"></i>
+                <h3>Student Joining Link</h3>
+              </div>
+              <span class="badge-category">Role: STUDENT</span>
+            </div>
+            <p style="font-size: 0.83rem; color: var(--text-secondary); margin-bottom: 0.85rem;">
+              Share this link with students. Opening it locks their request to the <strong>Student</strong> role and requires your approval below.
+            </p>
+            <div class="form-group">
+              <label class="form-label" for="studentJoinLinkInput">Active Student Link</label>
+              <input type="text" id="studentJoinLinkInput" class="form-input" readonly value="Loading...">
+            </div>
+            <div id="studentJoinLinkMeta" style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.85rem;">--</div>
+            <div style="display: flex; gap: 0.55rem; flex-wrap: wrap;">
+              <button type="button" class="btn-primary-action" style="flex: 1;" onclick="copyJoinLink('STUDENT')">
+                <i data-lucide="copy"></i>
+                <span>Copy Student Link</span>
+              </button>
+              <button type="button" class="btn-secondary" onclick="confirmAction('Regenerate Student Link', 'Invalidate the current Student link and generate a fresh one?', () => regenerateJoinLink('STUDENT'))">
+                <i data-lucide="refresh-cw"></i>
+                <span>Regenerate</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 0.75rem;">
+              <div class="panel-title">
+                <i data-lucide="shield"></i>
+                <h3>Security Officer Joining Link</h3>
+              </div>
+              <span class="badge-category">Role: SECURITY</span>
+            </div>
+            <p style="font-size: 0.83rem; color: var(--text-secondary); margin-bottom: 0.85rem;">
+              Share this link strictly with authorised campus security staff. Users cannot change the assigned role and must be approved.
+            </p>
+            <div class="form-group">
+              <label class="form-label" for="securityJoinLinkInput">Active Security Link</label>
+              <input type="text" id="securityJoinLinkInput" class="form-input" readonly value="Loading...">
+            </div>
+            <div id="securityJoinLinkMeta" style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.85rem;">--</div>
+            <div style="display: flex; gap: 0.55rem; flex-wrap: wrap;">
+              <button type="button" class="btn-primary-action" style="flex: 1;" onclick="copyJoinLink('SECURITY')">
+                <i data-lucide="copy"></i>
+                <span>Copy Security Link</span>
+              </button>
+              <button type="button" class="btn-secondary" onclick="confirmAction('Regenerate Security Link', 'Invalidate the current Security link and generate a fresh one?', () => regenerateJoinLink('SECURITY'))">
+                <i data-lucide="refresh-cw"></i>
+                <span>Regenerate</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab 2: Members & Approvals -->
+      <div id="orgSubtab-members" class="org-subtab" style="display: none;">
+        <div class="glass-panel">
+          <div class="panel-header" style="margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+            <div class="panel-title">
+              <i data-lucide="users"></i>
+              <h3>Pending Requests, Students &amp; Security Officers</h3>
+            </div>
+            <button type="button" class="btn-header-demo" onclick="loadOrgAdminData()">
+              <i data-lucide="refresh-cw"></i>
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div class="filter-pills-row" style="margin-bottom: 1rem; flex-wrap: wrap;">
+            <button type="button" class="filter-btn active" data-memberfilter="ALL" onclick="setOrgMemberFilter('ALL')">All</button>
+            <button type="button" class="filter-btn" data-memberfilter="PENDING" onclick="setOrgMemberFilter('PENDING')">Pending Requests</button>
+            <button type="button" class="filter-btn" data-memberfilter="STUDENTS" onclick="setOrgMemberFilter('STUDENTS')">Students</button>
+            <button type="button" class="filter-btn" data-memberfilter="SECURITY" onclick="setOrgMemberFilter('SECURITY')">Security Officers</button>
+          </div>
+          <div class="table-responsive">
+            <table class="incident-table" aria-label="Organisation Members Table">
+              <thead>
+                <tr>
+                  <th>Member</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="orgMembersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab 2B: All SOS Alerts & Officer Activity History -->
+      <div id="orgSubtab-sos" class="org-subtab" style="display: none;">
+        <div class="grid-2">
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 1rem;">
+              <div class="panel-title">
+                <i data-lucide="bell-ring"></i>
+                <h3>All Organisation SOS Alerts</h3>
+              </div>
+              <button type="button" class="btn-header-demo" onclick="loadOrgAdminData()">
+                <i data-lucide="refresh-cw"></i>
+                <span>Refresh</span>
+              </button>
+            </div>
+            <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.85rem;">
+              Keep SmartGuard open to receive emergency alerts. Unacknowledged alerts are highlighted in red.
+            </p>
+            <div id="orgAdminAllSosList" class="stack-list"></div>
+          </div>
+
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 1rem;">
+              <div class="panel-title">
+                <i data-lucide="shield-check"></i>
+                <h3>Officer Activity &amp; Emergency History</h3>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="incident-table" aria-label="Officer SOS Activity Table">
+                <thead>
+                  <tr>
+                    <th>SOS</th>
+                    <th>Officer</th>
+                    <th>Status</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="orgAdminOfficerActivityBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab 3: Zones & Contacts -->
+      <div id="orgSubtab-zones" class="org-subtab" style="display: none;">
+        <div class="grid-2">
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 1rem;">
+              <div class="panel-title">
+                <i data-lucide="map-pin"></i>
+                <h3>Campus Zones</h3>
+              </div>
+            </div>
+            <form id="createZoneForm" style="margin-bottom: 1rem;">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label" for="zoneNameInput">Zone Name *</label>
+                  <input type="text" id="zoneNameInput" class="form-input" placeholder="e.g. Innovation Block" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="zoneCodeInput">Zone Code *</label>
+                  <input type="text" id="zoneCodeInput" class="form-input" placeholder="e.g. ZONE_INNOV" required>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="form-group">
+                  <label class="form-label" for="zoneLatInput">Latitude</label>
+                  <input type="number" step="any" id="zoneLatInput" class="form-input" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="zoneLngInput">Longitude</label>
+                  <input type="number" step="any" id="zoneLngInput" class="form-input" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="zoneLightInput">Lighting (1-5)</label>
+                  <input type="number" min="1" max="5" id="zoneLightInput" class="form-input" value="4" required>
+                </div>
+              </div>
+              <button type="submit" class="btn-primary-action">Add Campus Zone</button>
+            </form>
+            <div id="orgZonesList" class="stack-list"></div>
+          </div>
+
+          <div class="glass-panel">
+            <div class="panel-header" style="margin-bottom: 1rem;">
+              <div class="panel-title">
+                <i data-lucide="phone"></i>
+                <h3>Emergency Helplines</h3>
+              </div>
+            </div>
+            <form id="createContactForm" style="margin-bottom: 1rem;">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label" for="contactNameInput">Contact Name *</label>
+                  <input type="text" id="contactNameInput" class="form-input" placeholder="e.g. Hostel Warden" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="contactDesigInput">Designation *</label>
+                  <input type="text" id="contactDesigInput" class="form-input" placeholder="e.g. Chief Warden" required>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label" for="contactPhoneInput">Phone *</label>
+                  <input type="tel" id="contactPhoneInput" class="form-input" placeholder="+91 98765 00000" required>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="contactPriorityInput">Priority</label>
+                  <input type="number" min="1" id="contactPriorityInput" class="form-input" value="2">
+                </div>
+              </div>
+              <button type="submit" class="btn-primary-action">Add Emergency Contact</button>
+            </form>
+            <div id="orgContactsManageList" class="stack-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab 4: Organisation Profile Settings -->
+      <div id="orgSubtab-settings" class="org-subtab" style="display: none;">
+        <div class="glass-panel" style="max-width: 640px;">
+          <div class="panel-header" style="margin-bottom: 1rem;">
+            <div class="panel-title">
+              <i data-lucide="settings"></i>
+              <h3>Organisation Profile &amp; Branding</h3>
+            </div>
+          </div>
+          <form id="editOrgProfileForm" enctype="multipart/form-data">
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="editOrgName">Organisation Name</label>
+                <input type="text" id="editOrgName" name="name" class="form-input" required>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="editOrgType">Type</label>
+                <select id="editOrgType" name="organisation_type" class="form-select">
+                  <option value="UNIVERSITY">University</option>
+                  <option value="COLLEGE">College</option>
+                  <option value="SCHOOL">School</option>
+                  <option value="INSTITUTE">Educational Institute</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="editOrgAddress">Address</label>
+              <input type="text" id="editOrgAddress" name="address" class="form-input">
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label" for="editOrgEmail">Contact Email</label>
+                <input type="email" id="editOrgEmail" name="contact_email" class="form-input">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="editOrgPhone">Contact Phone</label>
+                <input type="tel" id="editOrgPhone" name="contact_phone" class="form-input">
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="editOrgEmergencyPhone">Campus Security Emergency Phone (Student Call Button)</label>
+              <input type="tel" id="editOrgEmergencyPhone" name="campus_emergency_phone" class="form-input" placeholder="e.g. +91 422 261 4300">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="editOrgLogo">Upload New Logo</label>
+              <input type="file" id="editOrgLogo" name="logo" accept="image/*" class="form-input">
+            </div>
+            <button type="submit" class="btn-primary-action" style="width: auto;">Save Organisation Profile</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Subtab 5: Audit Logs -->
+      <div id="orgSubtab-audit" class="org-subtab" style="display: none;">
+        <div class="glass-panel">
+          <div class="panel-header" style="margin-bottom: 1rem;">
+            <div class="panel-title">
+              <i data-lucide="file-text"></i>
+              <h3>Security &amp; Admin Audit Logs</h3>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="incident-table" aria-label="Audit Logs Table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Actor</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="orgAuditTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ====================================================
+       MODALS
+       ==================================================== -->
+
+  <!-- SOS Active Modal -->
+  <div class="modal-backdrop" id="sosActiveModal" role="dialog" aria-modal="true" aria-labelledby="sosModalTitle">
+    <div class="modal-box">
+      <div class="modal-header" style="border-color: rgba(239, 68, 68, 0.3);">
+        <h3 class="modal-title" id="sosModalTitle" style="color: #f87171;">🚨 SOS Alert Sent</h3>
+        <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
+      </div>
+      <div class="modal-body" id="sosModalDetails"></div>
+      <div class="modal-footer">
+        <button class="btn-primary-action" style="background: var(--danger); width: auto;" onclick="closeAllModals()">
+          OK, Got It
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notification Emergency Detail Modal -->
+  <div class="modal-backdrop" id="sosDetailModal" role="dialog" aria-modal="true" aria-labelledby="sosDetailModalTitle">
+    <div class="modal-box" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="sosDetailModalTitle">Emergency Details</h3>
+        <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
+      </div>
+      <div class="modal-body" id="sosDetailModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Incident Detail & Triage Modal -->
+  <div class="modal-backdrop" id="incidentDetailModal" role="dialog" aria-modal="true" aria-labelledby="incidentModalTitle">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="modal-title" id="incidentModalTitle">Manage Incident</h3>
+        <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
+      </div>
+      <div class="modal-body" id="incidentModalContent"></div>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal for Critical Actions -->
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-box" style="max-width: 420px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirmModalTitle">Confirm Action</h3>
+        <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" style="font-size: 0.9rem; color: var(--text-secondary); line-height: 1.5;"></p>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.75rem;">
+        <button type="button" class="btn-secondary" onclick="closeAllModals()">Cancel</button>
+        <button type="button" class="btn-primary-action" id="confirmModalActionBtn" style="width: auto;">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Profile Photo Input shared by Student & Security Banners -->
+  <input type="file" id="myProfilePhotoInput" accept="image/jpeg,image/png,image/webp,image/gif" style="display: none;">
+
+  <!-- Floating Toast Notifications -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="{% static 'js/leaflet.js' %}"></script>
+  <script src="{% static 'js/chart.min.js' %}"></script>
+  <script src="{% static 'js/lucide.min.js' %}"></script>
+  <script src="{% static 'js/app.js' %}?v=20261205prod"></script>
+
+</body>
+</html>

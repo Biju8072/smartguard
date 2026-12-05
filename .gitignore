@@ -1,0 +1,39 @@
+# Python / Virtual Environment
+env/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Local Databases
+db.sqlite3
+*.sqlite3
+*.sqlite3-journal
+*.db
+
+# User Uploads & Collected Static Files
+media/
+staticfiles/
+
+# Backups & Temporary Files
+*.bak
+*.bak.*
+*~
+*.tmp
+*.log
+
+# Testing / Coverage / OS Metadata
+.coverage
+htmlcov/
+.pytest_cache/
+.DS_Store
+Thumbs.db
