@@ -1087,16 +1087,24 @@ class MultiOrganisationSmartGuardTests(TestCase):
             self.assertEqual(self.anon_client.get(logo_path).status_code, 200)
 
     def test_ml_predictor_fails_safely_on_load_or_predict_error(self):
+        import builtins
         from unittest.mock import patch
         from safety_api.ml import predictor
 
-        # Reset cached models temporarily and simulate joblib load failure
+        # Reset cached models temporarily and simulate missing optional ML packages (joblib/pandas/sklearn)
         orig_models = (predictor._CATEGORY_MODEL, predictor._SEVERITY_MODEL, predictor._HOTSPOT_MODEL)
+        orig_import = builtins.__import__
+
+        def _block_ml_imports(name, *args, **kwargs):
+            if name.split('.')[0] in ('joblib', 'pandas', 'numpy', 'scipy', 'sklearn'):
+                raise ModuleNotFoundError(f"No module named '{name}'")
+            return orig_import(name, *args, **kwargs)
+
         predictor._CATEGORY_MODEL = None
         predictor._SEVERITY_MODEL = None
         predictor._HOTSPOT_MODEL = None
         try:
-            with patch('safety_api.ml.predictor.joblib.load', side_effect=RuntimeError('Simulated pickle mismatch')):
+            with patch('builtins.__import__', side_effect=_block_ml_imports):
                 cls_res = classify_incident_text('Smoke and fire near hostel block')
                 self.assertEqual(cls_res['predicted_category'], 'FIRE')
                 self.assertEqual(cls_res['predicted_severity'], 'CRITICAL')

@@ -5,8 +5,6 @@ Loads trained models and provides real-time classification & risk evaluation.
 
 import logging
 import os
-import joblib
-import pandas as pd
 from datetime import datetime
 from pathlib import Path
 
@@ -21,10 +19,11 @@ _HOTSPOT_MODEL = None
 
 
 def _safe_load_model(path: Path):
-    """Load a serialized scikit-learn pipeline safely, returning None on error."""
+    """Load a serialized scikit-learn pipeline safely, returning None if deps are missing or on error."""
     if not path.exists():
         return None
     try:
+        import joblib
         return joblib.load(path)
     except Exception as exc:
         logger.warning('Failed to load ML model %s; using safe heuristic fallback: %s', path.name, exc)
@@ -166,6 +165,7 @@ def predict_zone_risk(
 
     if hot_model is not None:
         try:
+            import pandas as pd
             input_df = pd.DataFrame([{
                 'zone_code': zone_code,
                 'hour_of_day': hour,
