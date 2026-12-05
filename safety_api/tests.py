@@ -1086,3 +1086,26 @@ class MultiOrganisationSmartGuardTests(TestCase):
             self.assertTrue(logo_path.startswith('/media/organisations/'))
             self.assertEqual(self.anon_client.get(logo_path).status_code, 200)
 
+    def test_ml_predictor_fails_safely_on_load_or_predict_error(self):
+        from unittest.mock import patch
+        from safety_api.ml import predictor
+
+        # Reset cached models temporarily and simulate joblib load failure
+        orig_models = (predictor._CATEGORY_MODEL, predictor._SEVERITY_MODEL, predictor._HOTSPOT_MODEL)
+        predictor._CATEGORY_MODEL = None
+        predictor._SEVERITY_MODEL = None
+        predictor._HOTSPOT_MODEL = None
+        try:
+            with patch('safety_api.ml.predictor.joblib.load', side_effect=RuntimeError('Simulated pickle mismatch')):
+                cls_res = classify_incident_text('Smoke and fire near hostel block')
+                self.assertEqual(cls_res['predicted_category'], 'FIRE')
+                self.assertEqual(cls_res['predicted_severity'], 'CRITICAL')
+                self.assertEqual(cls_res.get('status'), 'fallback')
+
+                risk_res = predict_zone_risk('ZONE_BACK_GATE', hour=22)
+                self.assertIn(risk_res['risk_level'], ('LOW', 'MEDIUM', 'HIGH'))
+                self.assertGreaterEqual(risk_res['risk_score'], 5.0)
+        finally:
+            predictor._CATEGORY_MODEL, predictor._SEVERITY_MODEL, predictor._HOTSPOT_MODEL = orig_models
+
+
