@@ -1,3 +1,4 @@
+import logging
 import math
 from datetime import timedelta
 from django.conf import settings
@@ -14,6 +15,9 @@ from .models import (
     normalize_phone_e164,
 )
 from .notifications import create_sos_notifications
+from .push import send_sos_web_pushes
+
+logger = logging.getLogger(__name__)
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -149,9 +153,9 @@ def _build_sos_message(sos_alert: SOSAlert, round_num: int, distance_meters=None
     else:
         location_line = "Location: Live GPS not shared"
     prefix = (
-        "🚨 SMARTGUARD SOS ALERT"
+        "SMARTGUARD SOS ALERT"
         if round_num == 0
-        else f"⚠️ UNACKNOWLEDGED SOS RE-ALERT (#{round_num})"
+        else f"UNACKNOWLEDGED SOS RE-ALERT (#{round_num})"
     )
     dist_line = f"\nInformational distance from post: {int(round(distance_meters))} m" if distance_meters is not None else ""
     cat_label = (sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else '') or sos_alert.category or 'Other'
@@ -304,6 +308,12 @@ def notify_initial_sos(sos_alert: SOSAlert, now=None) -> list:
             'informational_markers_count': len(nearest),
         },
     )
+
+    try:
+        send_sos_web_pushes(sos_alert, round_num=0)
+    except Exception:
+        logger.exception('SOS initial web push dispatch failed (sos_id=%s)', sos_alert.id)
+
     return attempts
 
 
@@ -424,6 +434,10 @@ def run_sos_escalation_cycle(now=None) -> dict:
                     'notified_count': round_sent,
                 },
             )
+            try:
+                send_sos_web_pushes(alert, round_num=next_round)
+            except Exception:
+                logger.exception('SOS re-alert web push dispatch failed (sos_id=%s, round=%s)', alert.id, next_round)
             realerted += 1
 
     return {

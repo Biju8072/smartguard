@@ -95,6 +95,22 @@ const state = {
   securityMiniMarkersLayer: null,
   securitySosMarkersById: {},
   deferredInstallPrompt: null,
+  pendingSosId: null,
+  activeEmergencySosId: null,
+  activeEmergencyAlert: null,
+  fullEmergencyMap: null,
+  fullEmergencyMapLayer: null,
+  knownActiveSosMap: {},
+  initialActiveSosLoaded: false,
+  silencedSosRounds: {},
+  soundUnlocked: false,
+  alarmIntervalId: null,
+  alarmCountdownId: null,
+  alarmRemainingSeconds: 0,
+  pushStatus: 'checking', // 'checking' | 'enabled' | 'not_configured' | 'blocked' | 'not_supported' | 'ready_to_enable'
+  pushSubscribed: false,
+  pushServerConfigured: false,
+  pushServerMessage: '',
 };
 
 const GPS_MIN_INTERVAL_MS = 10000;
@@ -164,34 +180,44 @@ document.addEventListener('DOMContentLoaded', async () => {
   initEventListeners();
 
   await fetchAuthMe();
-  const joinToken = new URLSearchParams(window.location.search).get('join');
+  const urlParams = new URLSearchParams(window.location.search);
+  const joinToken = urlParams.get('join');
+  const sosParam = urlParams.get('sos');
+  if (sosParam && /^\d+$/.test(sosParam)) {
+    state.pendingSosId = Number(sosParam);
+  }
+
   if (joinToken) {
     await openJoinLinkFlow(joinToken);
   } else if (state.auth.authenticated && state.auth.organisation) {
     await loadOrgData();
     initLeafletMap();
     switchView((state.auth.is_org_admin || state.auth.is_super_admin) ? 'orgadmin' : (state.auth.is_security ? 'command' : 'student'));
+    await openPendingSosIfNeeded();
   } else if (state.auth.authenticated) {
     renderPendingApprovalScreen();
     switchView('pending-approval');
+  } else if (state.pendingSosId) {
+    enterPortal('security');
   } else {
     switchView('landing');
   }
 
   startAutoRefresh();
+  refreshEmergencyPushStatus();
 
-  const unlockAudioAndNotifs = () => {
+  const unlockAudioOnly = () => {
     if (state.audioCtx && state.audioCtx.state === 'suspended') {
-      state.audioCtx.resume();
+      state.audioCtx.resume().then(() => {
+        state.soundUnlocked = true;
+        renderEmergencyAlertsSetupPanel();
+      }).catch(() => {});
     }
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
-    document.removeEventListener('click', unlockAudioAndNotifs);
-    document.removeEventListener('touchstart', unlockAudioAndNotifs);
+    document.removeEventListener('click', unlockAudioOnly);
+    document.removeEventListener('touchstart', unlockAudioOnly);
   };
-  document.addEventListener('click', unlockAudioAndNotifs);
-  document.addEventListener('touchstart', unlockAudioAndNotifs);
+  document.addEventListener('click', unlockAudioOnly);
+  document.addEventListener('touchstart', unlockAudioOnly);
 });
 
 function initIcons() {
@@ -224,6 +250,15 @@ window.enterPortal = function (portal) {
   updateAuthScreenPortalContext();
   const loginErr = document.getElementById('loginErrorMsg');
   if (loginErr) loginErr.style.display = 'none';
+  const sosNotice = document.getElementById('authPendingSosNotice');
+  if (sosNotice) {
+    if (state.pendingSosId) {
+      sosNotice.textContent = `Sign in as a Security Officer or Organisation Admin to view Emergency #SOS-${state.pendingSosId}.`;
+      sosNotice.style.display = 'block';
+    } else {
+      sosNotice.style.display = 'none';
+    }
+  }
   switchView('auth');
 };
 
@@ -292,6 +327,22 @@ function updateAuthScreenPortalContext() {
 function initPwaSupport() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event && event.data;
+      if (!msg || msg.type !== 'OPEN_SOS_ALERT' || !msg.sos_id) return;
+      const targetId = Number(msg.sos_id);
+      if (!targetId) return;
+      if (state.auth.authenticated && state.auth.organisation) {
+        if (state.auth.is_security) {
+          openFullPageEmergency(targetId, { startAlarm: false });
+        } else {
+          showToast('Only Security Officers and Organisation Admins can open emergency alert screens.', 'warning');
+        }
+      } else {
+        state.pendingSosId = targetId;
+        enterPortal('security');
+      }
+    });
   }
   const installBtn = document.getElementById('pwaInstallBtn');
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -355,9 +406,14 @@ window.switchView = function (viewId) {
   } else if (viewId === 'command') {
     initSecurityMiniMap();
     updateSecurityMiniMap();
+    renderEmergencyAlertsSetupPanel();
+    refreshEmergencyPushStatus();
     setTimeout(() => {
       if (state.securityMap) state.securityMap.invalidateSize();
     }, 150);
+  } else if (viewId === 'orgadmin') {
+    renderEmergencyAlertsSetupPanel();
+    refreshEmergencyPushStatus();
   } else if (viewId === 'pending-approval') {
     renderPendingApprovalScreen();
   } else if (viewId === 'create-org') {
@@ -447,7 +503,7 @@ function applyAuthUi() {
 
   if (authLabel) {
     authLabel.textContent = state.auth.authenticated
-      ? `${state.auth.username} • Sign Out`
+      ? `${state.auth.username} | Sign Out`
       : 'Sign In';
   }
   const rolePill = document.getElementById('headerRolePill');
@@ -551,7 +607,7 @@ function renderOrgIdentityBanners() {
             <span class="badge-status status-dispatched">${escapeHtml(state.auth.role)}</span>
           </div>
           <div class="sg-org-meta">
-            ${escapeHtml(org.type_display || org.organisation_type)}${org.address ? ` • ${escapeHtml(org.address)}` : ''}
+            ${escapeHtml(org.type_display || org.organisation_type)}${org.address ? ` | ${escapeHtml(org.address)}` : ''}
           </div>
         </div>
       </div>
@@ -577,9 +633,29 @@ function renderOrgIdentityBanners() {
 
 window.handleAuthHeaderClick = async function () {
   if (state.auth.authenticated) {
+    let currentEndpoint = '';
+    try {
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const sub = reg ? await reg.pushManager.getSubscription() : null;
+        if (sub) {
+          currentEndpoint = sub.endpoint || '';
+          await apiFetch('/api/push/unsubscribe/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: currentEndpoint }),
+          }).catch(() => {});
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
+    } catch (e) { }
     state.auth.authenticated = false;
     stopGpsWatch(false);
-    await apiFetch('/api/auth/logout/', { method: 'POST' });
+    await apiFetch('/api/auth/logout/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: currentEndpoint }),
+    });
     resetClientOrgState();
     await fetchAuthMe();
     switchView('landing');
@@ -603,6 +679,13 @@ function resetClientOrgState() {
   state.lastGpsSyncedCoords = null;
   state.lastGpsSyncTimeLabel = '';
   state.hasFreshBrowserGps = false;
+  stopEmergencyAlarm('reset');
+  closeFullPageEmergency();
+  state.knownActiveSosMap = {};
+  state.initialActiveSosLoaded = false;
+  state.silencedSosRounds = {};
+  state.pushSubscribed = false;
+  state.pushStatus = 'checking';
   const liveToggle = document.getElementById('liveGpsShareToggle');
   if (liveToggle) liveToggle.checked = false;
   stopGpsWatch(false);
@@ -689,13 +772,16 @@ async function routeAuthenticatedUser() {
   initLeafletMap();
   if (state.portalContext === 'orgadmin' && (state.auth.is_org_admin || state.auth.is_super_admin)) {
     switchView('orgadmin');
+    await openPendingSosIfNeeded();
     return;
   }
   if (state.portalContext === 'security' && state.auth.is_security) {
     switchView('command');
+    await openPendingSosIfNeeded();
     return;
   }
   switchView((state.auth.is_org_admin || state.auth.is_super_admin) ? 'orgadmin' : (state.auth.is_security ? 'command' : 'student'));
+  await openPendingSosIfNeeded();
 }
 
 window.handleOrgSwitch = async function (orgId) {
@@ -765,7 +851,7 @@ async function openJoinLinkFlow(token) {
       logoWrap.innerHTML = org.logo ? `<img src="${escapeHtml(org.logo)}" alt="${escapeHtml(org.name)}">` : escapeHtml(initials);
     }
     if (nameEl) nameEl.textContent = org.name;
-    if (metaEl) metaEl.textContent = `${org.type_display}${org.address ? ` • ${org.address}` : ''}`;
+    if (metaEl) metaEl.textContent = `${org.type_display}${org.address ? ` | ${org.address}` : ''}`;
     if (roleEl) roleEl.textContent = data.role === 'SECURITY' ? 'Security Officer (Locked)' : 'Student (Locked)';
     if (portalBadge) portalBadge.textContent = data.role === 'SECURITY' ? 'Security Joining Link' : 'Student Joining Link';
 
@@ -853,7 +939,7 @@ function renderPendingApprovalScreen() {
   if (pending.length > 0) {
     pendingBox.innerHTML = pending.map(m => `
       <div style="background: #fef3c7; border: 1px solid #d97706; border-radius: var(--radius-md); padding: 0.75rem 1rem; font-size: 0.9rem; font-weight: 600; color: #78350f; margin-bottom: 0.5rem;">
-        <strong>${escapeHtml(m.organisation_name)}</strong> — Requested Role: <span class="badge-category">${escapeHtml(m.role_display)}</span> • Status: <strong>${escapeHtml(m.status_display)}</strong>
+        <strong>${escapeHtml(m.organisation_name)}</strong> | Requested Role: <span class="badge-category">${escapeHtml(m.role_display)}</span> | Status: <strong>${escapeHtml(m.status_display)}</strong>
       </div>
     `).join('');
   } else {
@@ -1130,25 +1216,73 @@ function getNearestZone(lat, lng) {
   return best;
 }
 
-function playEmergencySound() {
-  if (!state.soundAlarmEnabled) return;
+function ensureAudioContextUnlocked() {
   try {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
+    if (!AudioContext) return false;
     if (!state.audioCtx) state.audioCtx = new AudioContext();
-    if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
-    const osc = state.audioCtx.createOscillator();
-    const gain = state.audioCtx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(880, state.audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(440, state.audioCtx.currentTime + 0.35);
-    gain.gain.setValueAtTime(0.2, state.audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, state.audioCtx.currentTime + 0.35);
-    osc.connect(gain);
-    gain.connect(state.audioCtx.destination);
-    osc.start();
-    osc.stop(state.audioCtx.currentTime + 0.35);
-  } catch (e) { }
+    if (state.audioCtx.state === 'suspended') {
+      state.audioCtx.resume().then(() => {
+        state.soundUnlocked = state.audioCtx && state.audioCtx.state === 'running';
+        updateEmergencyVisualAlertFallback();
+        renderEmergencyAlertsSetupPanel();
+      }).catch(() => {});
+    }
+    if (state.audioCtx.state === 'running') {
+      state.soundUnlocked = true;
+    }
+    return state.soundUnlocked;
+  } catch (e) {
+    return false;
+  }
+}
+
+function playEmergencySound(loud = false) {
+  if (!state.soundAlarmEnabled) return false;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return false;
+    if (!state.audioCtx) state.audioCtx = new AudioContext();
+    if (state.audioCtx.state === 'suspended') {
+      state.audioCtx.resume().catch(() => {});
+    }
+    if (state.audioCtx.state !== 'running') {
+      state.soundUnlocked = false;
+      return false;
+    }
+    state.soundUnlocked = true;
+    const now = state.audioCtx.currentTime;
+    const gainLevel = loud ? 0.42 : 0.25;
+
+    const osc1 = state.audioCtx.createOscillator();
+    const gain1 = state.audioCtx.createGain();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(920, now);
+    osc1.frequency.linearRampToValueAtTime(660, now + 0.35);
+    gain1.gain.setValueAtTime(gainLevel, now);
+    gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.38);
+    osc1.connect(gain1);
+    gain1.connect(state.audioCtx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.4);
+
+    if (loud) {
+      const osc2 = state.audioCtx.createOscillator();
+      const gain2 = state.audioCtx.createGain();
+      osc2.type = 'square';
+      osc2.frequency.setValueAtTime(1040, now + 0.42);
+      osc2.frequency.linearRampToValueAtTime(760, now + 0.8);
+      gain2.gain.setValueAtTime(0.32, now + 0.42);
+      gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.85);
+      osc2.connect(gain2);
+      gain2.connect(state.audioCtx.destination);
+      osc2.start(now + 0.42);
+      osc2.stop(now + 0.86);
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 // ----------------------------------------------------
@@ -1266,20 +1400,7 @@ async function fetchActiveSos() {
       badge.classList.toggle('alert-active', data.length > 0);
     }
 
-    if (data.length > prevCount && data.length > 0) {
-      playEmergencySound();
-      showToast(`🚨 ${state.auth.organisation.name}: ACTIVE SOS ALERT!`, 'danger');
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          const topAlert = data[0];
-          new Notification(`🚨 ${state.auth.organisation.name} SOS Alert!`, {
-            body: `${topAlert.user_name || 'Student'} triggered SOS near ${topAlert.zone_name || 'Campus'}.`,
-            icon: '/static/css/images/marker-icon.png',
-            tag: 'smartguard-sos'
-          });
-        } catch (err) { }
-      }
-    }
+    processActiveSosEmergencyState(data);
 
     renderActiveSosStream();
     renderOrgAdminUnackBanner();
@@ -1331,12 +1452,12 @@ async function fetchMyLatestSos() {
 
     if (prevId === alert.id && prevStatus && prevStatus !== alert.status) {
       if (alert.status === 'ACKNOWLEDGED') {
-        showToast(`✅ Accepted by Security! (${alert.acknowledged_by || 'Campus Security'})`, 'success');
+        showToast(`Accepted by Security (${alert.acknowledged_by || 'Campus Security'}).`, 'success');
       } else if (alert.status === 'RESPONDING') {
-        showToast(`🛡️ Security officer is En Route (${alert.responder_assigned || 'Security Unit'})!`, 'success');
+        showToast(`Security officer is En Route (${alert.responder_assigned || 'Security Unit'}).`, 'success');
       } else if (['RESOLVED', 'CANCELLED', 'FALSE_ALARM'].includes(alert.status)) {
         const endLabel = alert.status === 'CANCELLED' ? 'cancelled' : (alert.status === 'FALSE_ALARM' ? 'marked false alarm' : 'resolved');
-        showToast(`🟢 Your emergency SOS was ${endLabel}. Live location sharing stopped.`, 'info');
+        showToast(`Your emergency SOS was ${endLabel}. Live location sharing stopped.`, 'info');
         stopGpsWatch(true);
       }
       const modal = document.getElementById('sosActiveModal');
@@ -1899,7 +2020,7 @@ function formatSosSendErrorMessage(status, parsedBody, rawText) {
         .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
         .filter(Boolean);
       if (fieldMsgs.length) {
-        return fieldMsgs.join(' • ');
+        return fieldMsgs.join(' | ');
       }
     }
     return 'Please choose what happened.';
@@ -2202,7 +2323,7 @@ function renderMySosStatusBanner() {
         const cls = st.num < stepIndex ? 'done' : (st.num === stepIndex ? 'current' : '');
         return `
           <div class="sg-step ${cls}">
-            <span class="sg-step-dot">${st.num < stepIndex ? '✓' : st.num}</span>
+            <span class="sg-step-dot">${st.num}</span>
             <span class="sg-step-label">${escapeHtml(st.label)}</span>
           </div>
         `;
@@ -2224,7 +2345,7 @@ function renderMySosStatusBanner() {
           <span class="badge-status ${badgeClass}">${escapeHtml(statusBadgeText)}</span>
         </div>
         <div class="sg-sos-status-detail">
-          <strong>Ref #SOS-${s.id}</strong> • ${detailText} ${s.zone_name ? `(${escapeHtml(s.zone_name)})` : ''}
+          <strong>Ref #SOS-${s.id}</strong> | ${detailText}${s.zone_name ? ` (${escapeHtml(s.zone_name)})` : ''}
         </div>
         ${descLine}
       </div>
@@ -2268,7 +2389,7 @@ function openSosActiveModal(sosData) {
 
   detailsEl.innerHTML = `
     <div style="text-align: center; margin-bottom: 1.1rem;">
-      <div class="sg-modal-alert-icon">🚨</div>
+      <div class="sg-modal-alert-icon" style="font-size:0.875rem;font-weight:800;letter-spacing:0.06em;">SOS</div>
       <h3 class="sg-modal-alert-title">Emergency SOS Sent</h3>
       <p class="sg-modal-alert-sub">Keep this screen open while sharing your live location. ${escapeHtml(sosData.organisation_name || 'Campus')} Security Officers &amp; Admins have been alerted.</p>
     </div>
@@ -2435,7 +2556,7 @@ async function handleIncidentSubmit(e) {
     if (!res.ok) throw new Error('Submit failed');
 
     const created = await res.json();
-    showToast(`✅ Report Filed! AI: ${created.ai_category_display} (${created.ai_confidence_score}%)`, 'success');
+    showToast(`Report submitted. Category: ${created.ai_category_display} (${created.ai_confidence_score}%).`, 'success');
     form.reset();
     state.anonUserTouched = false;
     toggleAnonymousInputs(false);
@@ -2480,9 +2601,9 @@ function renderStudentIncidents() {
         <div class="sg-incident-title">${escapeHtml(inc.title)}</div>
         <div class="sg-incident-meta">
           <span class="badge-category">${escapeHtml(inc.category_display || inc.reported_category)}</span>
-          ${inc.is_anonymous ? '• Anonymous' : ''}
-          ${inc.zone_name ? `• ${escapeHtml(inc.zone_name)}` : ''}
-          • ${formatDate(inc.created_at)}
+          ${inc.is_anonymous ? ' | Anonymous' : ''}
+          ${inc.zone_name ? ` | ${escapeHtml(inc.zone_name)}` : ''}
+          | ${formatDate(inc.created_at)}
         </div>
       </div>
       <div>
@@ -2503,7 +2624,7 @@ function renderContactsList() {
     <div class="contact-item-card">
       <div class="contact-meta">
         <h4>${escapeHtml(c.name)}</h4>
-        <p>${escapeHtml(c.designation)} • ${escapeHtml(c.phone_number)}</p>
+        <p>${escapeHtml(c.designation)} | ${escapeHtml(c.phone_number)}</p>
       </div>
       <a href="tel:${escapeHtml(c.phone_number)}" class="btn-dial">
         <i data-lucide="phone"></i> Call ${escapeHtml(c.phone_number)}
@@ -2612,7 +2733,7 @@ function renderActiveSosStream() {
     const targetLat = liveMarker ? liveMarker.latitude : (hasCoords ? s.latitude : null);
     const targetLng = liveMarker ? liveMarker.longitude : (hasCoords ? s.longitude : null);
     const locDisplayText = hasCoords
-      ? `${escapeHtml(s.zone_name || 'Campus')} (${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)})`
+      ? `Location: ${escapeHtml(s.zone_name || 'Campus')} (${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)})`
       : 'Location not shared (GPS denied)';
     const sosStatusLabel = s.status === 'ACTIVE'
       ? (s.is_unacknowledged ? 'Unacknowledged SOS' : 'Sent')
@@ -2629,7 +2750,7 @@ function renderActiveSosStream() {
     const officersHtml = officers.length
       ? officers.map((o, idx) => `
           <span class="sg-officer-chip">
-            #${idx + 1} ${escapeHtml(o.full_name || o.username)} • <strong>${Math.round(o.distance_meters || 0)}m</strong>
+            #${idx + 1} ${escapeHtml(o.full_name || o.username)} | <strong>${Math.round(o.distance_meters || 0)}m</strong>
           </span>
         `).join(' ')
       : '<span class="sg-officer-empty">No live patrol GPS markers active (all approved officers &amp; admins alerted)</span>';
@@ -2637,8 +2758,8 @@ function renderActiveSosStream() {
     const attemptsHtml = attempts.length
       ? attempts.slice(0, 8).map(a => `
           <div class="sg-esc-row">
-            <span><strong>${Number(a.escalation_level) === 0 ? 'Initial' : `Re-alert #${a.escalation_level}`}</strong> ${escapeHtml(a.recipient_name)} (${escapeHtml(a.recipient_role || 'SECURITY')})${a.distance_meters != null ? ` • ${Math.round(a.distance_meters)}m` : ''}</span>
-            <span class="${a.status === 'FAILED' ? 'sg-esc-fail' : 'sg-esc-ok'}">${escapeHtml(a.status || 'LOGGED')} • ${escapeHtml(a.channel)}</span>
+            <span><strong>${Number(a.escalation_level) === 0 ? 'Initial' : `Re-alert #${a.escalation_level}`}</strong> ${escapeHtml(a.recipient_name)} (${escapeHtml(a.recipient_role || 'SECURITY')})${a.distance_meters != null ? ` | ${Math.round(a.distance_meters)}m` : ''}</span>
+            <span class="${a.status === 'FAILED' ? 'sg-esc-fail' : 'sg-esc-ok'}">${escapeHtml(a.status || 'LOGGED')} | ${escapeHtml(a.channel)}</span>
           </div>
         `).join('')
       : '<div class="sg-esc-empty">No notifications logged yet.</div>';
@@ -2648,7 +2769,7 @@ function renderActiveSosStream() {
       <div class="sos-card-info" style="flex:1; min-width: 240px;">
         <div class="sos-card-header">
           ${renderProfileAvatarHtml(s.student_profile_photo, s.user_name || 'Student', 34)}
-          <span class="sos-card-name sg-sos-caller">🚨 ${escapeHtml(s.user_name || 'Student')}</span>
+          <span class="sos-card-name sg-sos-caller">SOS: ${escapeHtml(s.user_name || 'Student')}</span>
           <span class="sos-card-time sg-sos-time" data-time-ago="${s.id}">${escapeHtml(s.time_ago || 'Just now')}</span>
           <span class="badge-category">${escapeHtml(s.category_display || 'Other')}</span>
           <span class="badge-status ${s.status === 'ACTIVE' ? 'status-pending' : 'status-dispatched'}">${escapeHtml(sosStatusLabel)}</span>
@@ -2657,14 +2778,11 @@ function renderActiveSosStream() {
           </span>
         </div>
         <div class="sos-card-loc sg-sos-loc">
-          📍 <strong>${locDisplayText}</strong>
-          • Phone: ${escapeHtml(s.user_phone || 'Unlisted')}
-          • Assigned: <strong>${escapeHtml(assignedName)}</strong>
-          ${s.acknowledged_by ? ` • Accepted by: <strong>${escapeHtml(s.acknowledged_by)}</strong>` : ''}
+          <strong>${locDisplayText}</strong> | Phone: ${escapeHtml(s.user_phone || 'Unlisted')} | Assigned: <strong>${escapeHtml(assignedName)}</strong>${s.acknowledged_by ? ` | Accepted by: <strong>${escapeHtml(s.acknowledged_by)}</strong>` : ''}
         </div>
         ${liveMarker ? `
           <div class="sg-live-gps-pill">
-            📡 Live Student GPS: <strong>${Number(liveMarker.latitude).toFixed(5)}, ${Number(liveMarker.longitude).toFixed(5)}</strong>
+            Live Student GPS: <strong>${Number(liveMarker.latitude).toFixed(5)}, ${Number(liveMarker.longitude).toFixed(5)}</strong>
             <span>(${formatDate(liveMarker.updated_at)})</span>
           </div>
         ` : ''}
@@ -2731,12 +2849,12 @@ window.handleSosAction = async function (id, action) {
     });
     if (!res.ok) throw new Error('Action failed');
     const toastMsg = action === 'ACKNOWLEDGE'
-      ? '✅ SOS accepted!'
+      ? 'SOS accepted.'
       : (action === 'DISPATCH'
-        ? '⚡ Status set to En Route!'
+        ? 'Status set to En Route.'
         : (action === 'FALSE_ALARM'
           ? 'SOS marked as False Alarm.'
-          : (action === 'CANCEL' ? 'SOS alert cancelled.' : '🟢 SOS resolved & closed.')));
+          : (action === 'CANCEL' ? 'SOS alert cancelled.' : 'SOS resolved and closed.')));
     showToast(toastMsg, 'success');
     await Promise.all([fetchActiveSos(), fetchMyLatestSos(), fetchMapData(), fetchAnalyticsData(), fetchNotifications()]);
     if (state.currentView === 'orgadmin') {
@@ -3038,19 +3156,18 @@ function renderOrgAdminSosOverview(overview) {
             <div style="display:flex; justify-content:space-between; gap:0.5rem; flex-wrap:wrap; align-items:center;">
               <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
                 ${renderProfileAvatarHtml(s.student_profile_photo, s.user_name || 'Student', 32)}
-                <strong>#SOS-${s.id} • ${escapeHtml(s.user_name || 'Student')}</strong>
+                <strong>#SOS-${s.id} | ${escapeHtml(s.user_name || 'Student')}</strong>
                 <span class="badge-category">${escapeHtml(s.category_display || 'Other')}</span>
               </div>
               <span class="badge-status ${s.is_active ? 'status-pending' : 'status-resolved'}">
-                ${isUnack ? 'Unacknowledged • ' : ''}${escapeHtml(getFriendlySosStatusLabel(s))}
+                ${isUnack ? 'Unacknowledged | ' : ''}${escapeHtml(getFriendlySosStatusLabel(s))}
               </span>
             </div>
             <div style="font-size:0.84rem; color:#0f172a; margin-top:0.35rem;">
               ${escapeHtml(s.notes || 'No extra description provided.')}
             </div>
             <div style="font-size:0.8rem; color:#475569; margin-top:0.25rem;">
-              ${hasCoords ? escapeHtml(s.zone_name || 'Campus Grounds') : 'Location not shared (GPS denied)'} • ${formatDate(s.triggered_at)}
-              ${s.realert_count ? ` • Re-alerts: ${s.realert_count}/3` : ''}
+              ${hasCoords ? escapeHtml(s.zone_name || 'Campus Grounds') : 'Location not shared (GPS denied)'} | ${formatDate(s.triggered_at)}${s.realert_count ? ` | Re-alerts: ${s.realert_count}/3` : ''}
             </div>
             ${resps.length ? `
               <div class="sg-responders-row">
@@ -3088,10 +3205,10 @@ function formatSosWaitLabel(s) {
   const realertCount = Number(s.realert_count || 0);
   const waitStr = formatWaitDuration(s.wait_seconds);
   if (s.is_unacknowledged) {
-    return `Unacknowledged • Re-alert ${realertCount}/3 • Waiting ${waitStr}`;
+    return `Unacknowledged | Re-alert ${realertCount}/3 | Waiting ${waitStr}`;
   }
   if (realertCount > 0) {
-    return `Re-alert ${realertCount}/3 • Waiting ${waitStr}`;
+    return `Re-alert ${realertCount}/3 | Waiting ${waitStr}`;
   }
   return `Waiting ${waitStr}`;
 }
@@ -3109,7 +3226,7 @@ function renderOrgAdminUnackBanner() {
   banner.innerHTML = `
     <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:1rem 1.25rem;color:#991b1b;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.6rem;">
-        <strong style="font-size:0.98rem;">🚨 ${unack.length} Unacknowledged SOS Alert${unack.length > 1 ? 's' : ''}</strong>
+        <strong style="font-size:0.98rem;">${unack.length} Unacknowledged SOS Alert${unack.length > 1 ? 's' : ''}</strong>
         <button type="button" class="sg-btn-outline" style="background:#ffffff;color:#991b1b;border-color:#fca5a5;" onclick="switchView('command')">
           Open Security Console
         </button>
@@ -3118,9 +3235,7 @@ function renderOrgAdminUnackBanner() {
         ${unack.map(s => `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;background:#ffffff;border:1px solid #fecaca;border-radius:8px;padding:0.6rem 0.85rem;">
             <span style="font-size:0.88rem;color:#111827;">
-              <strong>#SOS-${s.id}</strong> (${escapeHtml(s.category_display || 'Other')}) • ${escapeHtml(s.user_name || 'Student')} • ${escapeHtml(s.zone_name || 'Campus')}
-              ${s.notes ? ` — ${escapeHtml(s.notes)}` : ''}
-              • <span style="color:#991b1b;font-weight:600;">Unacknowledged (Re-alert ${Number(s.realert_count || 0)}/3, waiting ${formatWaitDuration(s.wait_seconds)})</span>
+              <strong>#SOS-${s.id}</strong> (${escapeHtml(s.category_display || 'Other')}) | ${escapeHtml(s.user_name || 'Student')} | ${escapeHtml(s.zone_name || 'Campus')}${s.notes ? ` | ${escapeHtml(s.notes)}` : ''} | <span style="color:#991b1b;font-weight:600;">Unacknowledged (Re-alert ${Number(s.realert_count || 0)}/3, waiting ${formatWaitDuration(s.wait_seconds)})</span>
             </span>
             <button type="button" class="btn-sos-dispatch sg-btn-accept" style="padding:0.35rem 0.75rem;font-size:0.82rem;" onclick="handleSosAction(${s.id}, 'ACKNOWLEDGE')">
               Accept Alert
@@ -3141,11 +3256,11 @@ function renderOrgJoinLinks(linksData) {
 
   if (linksData.student_link) {
     if (stuInput) stuInput.value = linksData.student_link.join_url || '';
-    if (stuMeta) stuMeta.textContent = `Requests submitted via link: ${linksData.student_link.used_count || 0} • Created ${formatDate(linksData.student_link.created_at)}`;
+    if (stuMeta) stuMeta.textContent = `Requests submitted via link: ${linksData.student_link.used_count || 0} | Created ${formatDate(linksData.student_link.created_at)}`;
   }
   if (linksData.security_link) {
     if (secInput) secInput.value = linksData.security_link.join_url || '';
-    if (secMeta) secMeta.textContent = `Requests submitted via link: ${linksData.security_link.used_count || 0} • Created ${formatDate(linksData.security_link.created_at)}`;
+    if (secMeta) secMeta.textContent = `Requests submitted via link: ${linksData.security_link.used_count || 0} | Created ${formatDate(linksData.security_link.created_at)}`;
   }
 }
 
@@ -3202,7 +3317,7 @@ function renderOrgMembers(members) {
     <tr>
       <td>
         <div style="font-weight: 700; color: #111827;">${escapeHtml(m.full_name)}</div>
-        <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">@${escapeHtml(m.username)} ${m.phone_number ? `• ${escapeHtml(m.phone_number)}` : ''}</div>
+        <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">@${escapeHtml(m.username)}${m.phone_number ? ` | ${escapeHtml(m.phone_number)}` : ''}</div>
       </td>
       <td><span class="badge-category">${escapeHtml(m.role_display)}</span></td>
       <td><span class="badge-status ${m.status === 'APPROVED' ? 'status-resolved' : 'status-pending'}">${escapeHtml(m.status_display)}</span></td>
@@ -3245,7 +3360,7 @@ function renderOrgZonesAndContactsManage() {
       <div class="stack-item-card">
         <div>
           <strong style="color: #111827;">${escapeHtml(z.name)}</strong>
-          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(z.code)} • Lighting ${z.lighting_rating}/5</div>
+          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(z.code)} | Lighting ${z.lighting_rating}/5</div>
         </div>
         <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 700; padding: 0.4rem 0.75rem; color: #7f1d1d !important; background: #fef2f2 !important; border-color: #fca5a5 !important;" onclick="confirmAction('Delete Zone', 'Delete zone ${escapeHtml(z.name)}?', () => deleteOrgZone(${z.id}))">Delete</button>
       </div>
@@ -3258,7 +3373,7 @@ function renderOrgZonesAndContactsManage() {
       <div class="stack-item-card">
         <div>
           <strong style="color: #111827;">${escapeHtml(c.name)}</strong>
-          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(c.designation)} • ${escapeHtml(c.phone_number)}</div>
+          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(c.designation)} | ${escapeHtml(c.phone_number)}</div>
         </div>
         <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 700; padding: 0.4rem 0.75rem; color: #7f1d1d !important; background: #fef2f2 !important; border-color: #fca5a5 !important;" onclick="confirmAction('Delete Contact', 'Delete ${escapeHtml(c.name)}?', () => deleteOrgContact(${c.id}))">Delete</button>
       </div>
@@ -3410,7 +3525,7 @@ function updateStudentMiniMap() {
     (state.locationMarkers || []).filter(m => m.marker_type === 'SECURITY').forEach(m => {
       const secIcon = L.divIcon({
         className: 'sg-custom-marker-wrapper',
-        html: `<div class="sg-custom-marker sg-marker-security" title="${escapeHtml(m.label)}">🛡️</div>`,
+        html: `<div class="sg-custom-marker sg-marker-security" title="${escapeHtml(m.label)}">SEC</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14]
       });
@@ -3425,7 +3540,7 @@ function updateStudentMiniMap() {
   if (typeof lat === 'number' && typeof lng === 'number') {
     const youIcon = L.divIcon({
       className: 'sg-custom-marker-wrapper',
-      html: `<div class="sg-custom-marker sg-marker-student" title="Your Location">●</div>`,
+      html: `<div class="sg-custom-marker sg-marker-student" title="Your Location">YOU</div>`,
       iconSize: [28, 28],
       iconAnchor: [14, 14]
     });
@@ -3478,12 +3593,12 @@ function updateSecurityMiniMap() {
       const isSec = m.marker_type === 'SECURITY';
       const icon = L.divIcon({
         className: 'sg-custom-marker-wrapper',
-        html: `<div class="sg-custom-marker ${isSec ? 'sg-marker-security' : 'sg-marker-student'}">${isSec ? '🛡️' : '●'}</div>`,
+        html: `<div class="sg-custom-marker ${isSec ? 'sg-marker-security' : 'sg-marker-student'}">${isSec ? 'SEC' : 'STU'}</div>`,
         iconSize: [28, 28],
         iconAnchor: [14, 14]
       });
       L.marker([m.latitude, m.longitude], { icon })
-        .bindPopup(`<strong>${escapeHtml(m.label)}</strong><br><small>${escapeHtml(m.zone_name || 'On Campus')} • ${formatDate(m.updated_at)}</small>`)
+        .bindPopup(`<strong>${escapeHtml(m.label)}</strong><br><small>${escapeHtml(m.zone_name || 'On Campus')} | ${formatDate(m.updated_at)}</small>`)
         .addTo(state.securityMiniMarkersLayer);
     });
   }
@@ -3507,8 +3622,8 @@ function updateSecurityMiniMap() {
       const marker = L.marker([lat, lng], { icon: sosIcon }).addTo(state.securityMiniSosLayer);
       marker.bindPopup(`
         <div>
-          <strong style="color:#dc2626;">🚨 SOS #${sos.id}: ${escapeHtml(sos.user_name || 'Student')}</strong>
-          <div style="font-size:0.78rem; margin-top:2px;">${escapeHtml(sos.category_display || 'Other')} • ${escapeHtml(sos.zone_name || 'Campus')} • ${escapeHtml(getFriendlySosStatusLabel(sos))}</div>
+          <strong style="color:#dc2626;">SOS #${sos.id}: ${escapeHtml(sos.user_name || 'Student')}</strong>
+          <div style="font-size:0.78rem; margin-top:2px;">${escapeHtml(sos.category_display || 'Other')} | ${escapeHtml(sos.zone_name || 'Campus')} | ${escapeHtml(getFriendlySosStatusLabel(sos))}</div>
         </div>
       `);
       state.securitySosMarkersById[sos.id] = marker;
@@ -3639,7 +3754,7 @@ async function placeMarkerAt(lat, lng, markerType, replaceOwn = false, silentToa
       return false;
     }
     if (!silentToast) {
-      showToast(`${markerType === 'SECURITY' ? '🛡️ Security' : '🔵 Student'} marker placed on map!`, 'success');
+      showToast(`${markerType === 'SECURITY' ? 'Security' : 'Student'} marker placed on map.`, 'success');
     }
     setGpsNotice('');
     state.lastGpsSyncTimeLabel = new Date().toLocaleTimeString();
@@ -3685,10 +3800,10 @@ function updateMapLocationMarkers() {
         <div class="map-marker-row">
           <div>
             <div style="font-weight: 700; color: #111827;">
-              ${m.marker_type === 'SECURITY' ? '🛡️' : '🔵'} ${escapeHtml(m.label || m.full_name)}
+              ${m.marker_type === 'SECURITY' ? 'Security:' : 'Student:'} ${escapeHtml(m.label || m.full_name)}
             </div>
             <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">
-              ${escapeHtml(m.zone_name || 'Campus')} • ${formatDate(m.updated_at)}
+              ${escapeHtml(m.zone_name || 'Campus')} | ${formatDate(m.updated_at)}
             </div>
           </div>
           <div style="display: flex; gap: 0.3rem;">
@@ -3710,7 +3825,7 @@ function updateMapLocationMarkers() {
     const isSec = m.marker_type === 'SECURITY';
     const icon = L.divIcon({
       className: 'sg-div-icon',
-      html: `<div class="sg-custom-marker ${isSec ? 'sg-marker-security' : 'sg-marker-student'}" title="${escapeHtml(m.label)}">${isSec ? '🛡️' : '🎓'}</div>`,
+      html: `<div class="sg-custom-marker ${isSec ? 'sg-marker-security' : 'sg-marker-student'}" title="${escapeHtml(m.label)}">${isSec ? 'SEC' : 'STU'}</div>`,
       iconSize: [30, 30],
       iconAnchor: [15, 15],
     });
@@ -3719,7 +3834,7 @@ function updateMapLocationMarkers() {
     mapMarker.bindPopup(`
       <div style="font-family: 'Plus Jakarta Sans', sans-serif; color: #1e293b; min-width: 175px;">
         <strong style="color: ${isSec ? '#059669' : '#2563eb'};">
-          ${isSec ? '🛡️ Security Location' : '🎓 Student Location'}
+          ${isSec ? 'Security Location' : 'Student Location'}
         </strong>
         <div style="font-size: 0.85rem; font-weight: 700; margin-top: 0.2rem;">${escapeHtml(m.label || m.full_name)}</div>
         <div style="font-size: 0.75rem; color: #475569; margin-top: 0.2rem;">
@@ -3771,7 +3886,7 @@ function updateMapZones() {
           </div>
         ` : ''}
         <div style="font-size: 0.75rem; color: #475569; margin-top: 0.25rem;">
-          Open Issues: ${zone.open_incident_count || 0} • Lighting: ${zone.lighting_rating}/5 ⭐
+          Open Issues: ${zone.open_incident_count || 0} | Lighting: ${zone.lighting_rating}/5
         </div>
       </div>
     `;
@@ -3800,9 +3915,9 @@ function updateMapSosMarkers() {
     const marker = L.marker([sos.latitude, sos.longitude], { icon: sosIcon }).addTo(state.map);
     marker.bindPopup(`
       <div style="font-family: 'Plus Jakarta Sans', sans-serif; color: #1e293b;">
-        <strong style="color: #ef4444;">🚨 ACTIVE SOS</strong>
+        <strong style="color: #ef4444;">ACTIVE SOS</strong>
         <div style="font-size: 0.8rem; margin-top: 0.25rem;"><strong>Caller:</strong> ${escapeHtml(sos.user_name)}</div>
-        <div style="font-size: 0.75rem; color: #64748b;">${escapeHtml(sos.status_display || sos.status)} • ${escapeHtml(sos.time_ago)}</div>
+        <div style="font-size: 0.75rem; color: #64748b;">${escapeHtml(sos.status_display || sos.status)} | ${escapeHtml(sos.time_ago)}</div>
       </div>
     `);
     state.sosLayers[sos.id] = marker;
@@ -3823,7 +3938,7 @@ function updateMapIncidentMarkers() {
       weight: 1.5,
       fillOpacity: 0.9
     }).addTo(state.map);
-    pin.bindPopup(`<strong>${escapeHtml(inc.title)}</strong><div>${escapeHtml(inc.category_display)} • ${escapeHtml(inc.severity)}</div>`);
+    pin.bindPopup(`<strong>${escapeHtml(inc.title)}</strong><div>${escapeHtml(inc.category_display)} | ${escapeHtml(inc.severity)}</div>`);
     state.incidentLayers[inc.id] = pin;
   });
 }
@@ -3836,11 +3951,11 @@ function updateZoneInspector() {
   setTxt('inspectorZoneCode', z.description || z.code);
   const levelEl = document.getElementById('inspectorRiskLevel');
   if (levelEl) {
-    levelEl.textContent = z.ai_risk_level === 'HIGH' ? 'HIGH CAUTION' : (z.ai_risk_level === 'MEDIUM' ? 'MODERATE' : 'SAFE • LOW RISK');
+    levelEl.textContent = z.ai_risk_level === 'HIGH' ? 'HIGH CAUTION' : (z.ai_risk_level === 'MEDIUM' ? 'MODERATE' : 'SAFE | LOW RISK');
     levelEl.className = `risk-level-tag risk-${z.ai_risk_level.toLowerCase()}`;
   }
   setTxt('inspectorRiskScore', `${z.ai_risk_score}%`);
-  setTxt('inspectorLighting', `${'⭐'.repeat(z.lighting_rating)} (${z.lighting_rating}/5)`);
+  setTxt('inspectorLighting', `${z.lighting_rating}/5`);
   setTxt('inspectorIncidentCount', `${z.open_incident_count || 0} open / ${z.incident_count || 0} total`);
   const reasonsEl = document.getElementById('inspectorRiskReasons');
   if (reasonsEl) {
@@ -4053,8 +4168,12 @@ async function fetchNotifications() {
       const newest = list[0];
       if (prevTopId !== null && newest.id > prevTopId && !newest.is_read) {
         if (newest.notification_type === 'SOS_NEW' || newest.notification_type === 'SOS_REALERT') {
-          playEmergencySound();
-          showToast(`🚨 ${newest.title}: ${newest.message}`, 'danger');
+          showToast(`EMERGENCY: ${newest.title}: ${newest.message}`, 'danger');
+          if (state.auth.is_security && newest.sos_alert && state.activeEmergencySosId !== newest.sos_alert) {
+            openFullPageEmergency(newest.sos_alert, { startAlarm: true });
+          } else if (!state.alarmIntervalId) {
+            playEmergencySound(true);
+          }
         } else {
           showToast(`${newest.title}: ${newest.message}`, 'info');
         }
@@ -4094,7 +4213,7 @@ function renderNotificationBell() {
         <div style="flex:1; min-width:0;">
           <div class="notif-item-title">${escapeHtml(n.title)}</div>
           <div class="notif-item-msg">${escapeHtml(n.message)}${d && d.description ? ` — “${escapeHtml(d.description.slice(0, 70))}”` : ''}</div>
-          <div class="notif-item-time">${escapeHtml(n.time_ago || formatDate(n.created_at))} • ${n.is_read ? 'Read' : 'Unread'}</div>
+          <div class="notif-item-time">${escapeHtml(n.time_ago || formatDate(n.created_at))} | ${n.is_read ? 'Read' : 'Unread'}</div>
         </div>
       </button>
     `;
@@ -4206,7 +4325,7 @@ function renderSosDetailModal(d) {
         ${avatarHtml}
         <div>
           <div style="font-weight:700; font-size:1rem; color:#111827;">${escapeHtml(d.student_name || 'Student')}</div>
-          <div style="font-size:0.875rem; font-weight:600; color:#374151;">Profile Photo • ${escapeHtml(d.student_phone || 'No phone listed')}</div>
+          <div style="font-size:0.875rem; font-weight:600; color:#374151;">Profile Photo | ${escapeHtml(d.student_phone || 'No phone listed')}</div>
         </div>
         <span class="badge-status ${d.is_active ? 'status-pending' : 'status-resolved'}" style="margin-left:auto;">
           ${escapeHtml(getFriendlySosStatusLabel(d))}
@@ -4285,6 +4404,8 @@ window.devSwitchUser = async function (username, targetView = null) {
 
     const chosenView = targetView || (state.auth.is_security ? 'command' : 'student');
     switchView(chosenView);
+    renderEmergencyAlertsSetupPanel();
+    refreshEmergencyPushStatus();
     showToast(`DEV: Switched to ${data.full_name} (${data.role})`, 'success');
   } catch (e) {
     showToast('Dev switch failed.', 'danger');
@@ -4308,4 +4429,630 @@ window.simulateDevGpsMove = function () {
   if (state.map) {
     state.map.setView([state.userCoords.lat, state.userCoords.lng], 17);
   }
+};
+
+// ----------------------------------------------------
+// Web Push Alerts Setup & Full-Page Emergency Screen (Officers & Admins)
+// ----------------------------------------------------
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function isWebPushBrowserSupported() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  );
+}
+
+async function refreshEmergencyPushStatus() {
+  if (!state.auth.authenticated || !state.auth.organisation || !state.auth.is_security) {
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/push/public-key/');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.pushServerConfigured = Boolean(data.configured);
+    state.pushServerMessage = data.message || '';
+
+    if (!data.configured) {
+      state.pushStatus = 'not_configured';
+      state.pushSubscribed = false;
+    } else if (!isWebPushBrowserSupported()) {
+      state.pushStatus = 'not_supported';
+      state.pushSubscribed = false;
+    } else if (Notification.permission === 'denied') {
+      state.pushStatus = 'blocked';
+      state.pushSubscribed = false;
+    } else {
+      const reg = await navigator.serviceWorker.getRegistration('/').catch(() => null);
+      const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+      if (sub && Notification.permission === 'granted' && Number(data.subscription_count || 0) > 0) {
+        state.pushStatus = 'enabled';
+        state.pushSubscribed = true;
+      } else {
+        state.pushStatus = 'ready_to_enable';
+        state.pushSubscribed = false;
+      }
+    }
+  } catch (e) {
+    if (!isWebPushBrowserSupported()) {
+      state.pushStatus = 'not_supported';
+    }
+  }
+  renderEmergencyAlertsSetupPanel();
+}
+
+function renderEmergencyAlertsSetupPanel() {
+  const targets = [
+    document.getElementById('securityAlertsSetupCard'),
+    document.getElementById('orgAdminAlertsSetupCard'),
+  ].filter(Boolean);
+
+  if (!targets.length) return;
+  if (!state.auth.authenticated || !state.auth.organisation || !state.auth.is_security) {
+    targets.forEach(el => { el.style.display = 'none'; });
+    return;
+  }
+
+  let pushBadgeHtml = '<span class="sg-mini-pill sand">Alerts: Checking...</span>';
+  let blockedHelpHtml = '';
+  if (state.pushStatus === 'enabled') {
+    pushBadgeHtml = '<span class="badge-status status-resolved">Background Alerts: Enabled</span>';
+  } else if (state.pushStatus === 'blocked') {
+    pushBadgeHtml = '<span class="badge-status status-pending">Background Alerts: Blocked</span>';
+    blockedHelpHtml = `
+      <div class="sg-alerts-blocked-box">
+        Notifications are currently blocked in your browser. To unblock: click the lock/settings icon next to the website address bar → Permissions / Notifications → choose <strong>Allow</strong>, then reload and tap <strong>Enable emergency alerts</strong>.
+      </div>
+    `;
+  } else if (state.pushStatus === 'not_supported') {
+    pushBadgeHtml = '<span class="sg-gps-badge off">Background Alerts: Not supported on this browser</span>';
+  } else if (state.pushStatus === 'not_configured') {
+    pushBadgeHtml = `<span class="sg-mini-pill sand">${escapeHtml(state.pushServerMessage || 'Alerts not configured')}</span>`;
+  } else {
+    pushBadgeHtml = '<span class="sg-mini-pill sand">Background Alerts: Off</span>';
+  }
+
+  const soundBadgeHtml = state.soundUnlocked
+    ? '<span class="badge-status status-resolved">Sound ready</span>'
+    : '<span class="sg-mini-pill sand">Tap to enable sound</span>';
+
+  const html = `
+    <div class="sg-alerts-setup-top">
+      <div>
+        <h3 class="sg-alerts-setup-title">Emergency Alerts &amp; Alarm Sound</h3>
+        <div class="sg-alerts-badges-row">
+          ${pushBadgeHtml}
+          ${soundBadgeHtml}
+        </div>
+      </div>
+      <div class="sg-alerts-actions-row">
+        <button type="button" class="btn-primary-action" style="width:auto;" onclick="enableEmergencyAlerts()">
+          Enable emergency alerts
+        </button>
+        <button type="button" class="btn-secondary" style="width:auto;" onclick="unlockAndTestAlarmSound()">
+          ${state.soundUnlocked ? 'Test sound' : 'Tap to enable sound'}
+        </button>
+        ${state.pushSubscribed ? `
+          <button type="button" class="sg-btn-outline" onclick="disableEmergencyPushOnDevice()">
+            Turn off background alerts
+          </button>
+        ` : ''}
+      </div>
+    </div>
+    ${blockedHelpHtml}
+    <div class="sg-alerts-ios-note">iPhone: add SmartGuard to the Home Screen first (iOS 16.4 or newer).</div>
+    <div class="sg-alerts-note">
+      Background alerts depend on your phone. They show as a notification, and the full screen opens when you tap it. Silent mode or battery saver can block them.
+    </div>
+  `;
+
+  targets.forEach(el => {
+    el.style.display = 'block';
+    el.innerHTML = html;
+  });
+}
+
+window.unlockAndTestAlarmSound = function () {
+  ensureAudioContextUnlocked();
+  const played = playEmergencySound(true);
+  if (played) {
+    state.soundUnlocked = true;
+    showToast('Sound ready! Alarm test played.', 'success');
+  } else {
+    setTimeout(() => {
+      if (playEmergencySound(true)) {
+        state.soundUnlocked = true;
+        renderEmergencyAlertsSetupPanel();
+        updateEmergencyVisualAlertFallback();
+        showToast('Sound ready! Alarm test played.', 'success');
+      } else {
+        showToast('Browser blocked sound playback. Visual flash and vibration remain active.', 'warning');
+      }
+    }, 120);
+  }
+  renderEmergencyAlertsSetupPanel();
+  updateEmergencyVisualAlertFallback();
+};
+
+window.enableEmergencyAlerts = async function () {
+  // Unlock WebAudio immediately inside direct user click gesture (critical for iOS Safari / Chrome)
+  ensureAudioContextUnlocked();
+  playEmergencySound(true);
+
+  if (!isWebPushBrowserSupported()) {
+    state.pushStatus = 'not_supported';
+    renderEmergencyAlertsSetupPanel();
+    showToast('Sound enabled. Background push is not supported by this browser.', 'info');
+    return;
+  }
+
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    try {
+      perm = await Notification.requestPermission();
+    } catch (e) {
+      perm = Notification.permission;
+    }
+  }
+
+  if (perm === 'denied') {
+    state.pushStatus = 'blocked';
+    state.pushSubscribed = false;
+    renderEmergencyAlertsSetupPanel();
+    showToast('Notification permission is blocked in browser settings.', 'danger');
+    return;
+  }
+
+  try {
+    const keyRes = await apiFetch('/api/push/public-key/');
+    const keyData = await keyRes.json();
+    if (!keyRes.ok || !keyData.configured || !keyData.public_key) {
+      state.pushStatus = 'not_configured';
+      state.pushServerConfigured = false;
+      state.pushServerMessage = keyData.message || 'Alerts not configured';
+      renderEmergencyAlertsSetupPanel();
+      showToast('Sound ready! Server push keys are not configured yet (Alerts not configured).', 'warning');
+      return;
+    }
+
+    const reg = (await navigator.serviceWorker.getRegistration('/')) || (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.public_key),
+      });
+    }
+
+    const subJson = sub.toJSON();
+    const saveRes = await apiFetch('/api/push/subscribe/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpoint: sub.endpoint,
+        keys: subJson.keys || {},
+        user_agent: navigator.userAgent,
+      }),
+    });
+    if (!saveRes.ok) {
+      const err = await saveRes.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not save push subscription');
+    }
+
+    state.pushStatus = 'enabled';
+    state.pushSubscribed = true;
+    state.pushServerConfigured = true;
+    renderEmergencyAlertsSetupPanel();
+    showToast('Emergency background alerts & sound enabled!', 'success');
+  } catch (err) {
+    console.error('Enable emergency alerts error:', err);
+    showToast(err.message || 'Could not enable background push alerts right now.', 'danger');
+    await refreshEmergencyPushStatus();
+  }
+};
+
+window.disableEmergencyPushOnDevice = async function () {
+  try {
+    let endpoint = '';
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      const reg = await navigator.serviceWorker.getRegistration('/');
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      if (sub) {
+        endpoint = sub.endpoint || '';
+        await sub.unsubscribe().catch(() => {});
+      }
+    }
+    await apiFetch('/api/push/unsubscribe/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint }),
+    });
+    state.pushSubscribed = false;
+    state.pushStatus = state.pushServerConfigured ? 'ready_to_enable' : 'not_configured';
+    renderEmergencyAlertsSetupPanel();
+    showToast('Background alerts paused on this device.', 'info');
+  } catch (e) {
+    showToast('Could not update push subscription.', 'danger');
+  }
+};
+
+function updateEmergencyVisualAlertFallback() {
+  const banner = document.getElementById('fullEmergencyVisualAlertBanner');
+  if (!banner) return;
+  const isRinging = Boolean(state.alarmIntervalId);
+  const blocked = isRinging && !state.soundUnlocked;
+  banner.style.display = blocked ? 'block' : 'none';
+}
+
+window.unlockAndPlayFullEmergencyAlarm = function () {
+  ensureAudioContextUnlocked();
+  playEmergencySound(true);
+  updateEmergencyVisualAlertFallback();
+  renderEmergencyAlertsSetupPanel();
+};
+
+function stopEmergencyAlarm(reason = 'stopped') {
+  if (state.alarmIntervalId) {
+    clearInterval(state.alarmIntervalId);
+    state.alarmIntervalId = null;
+  }
+  if (state.alarmCountdownId) {
+    clearInterval(state.alarmCountdownId);
+    state.alarmCountdownId = null;
+  }
+  state.alarmRemainingSeconds = 0;
+
+  const pill = document.getElementById('fullEmergencyCountdownPill');
+  const banner = document.getElementById('fullEmergencyBanner');
+  if (banner) banner.classList.remove('is-alarm-pulsing');
+  if (pill) {
+    if (reason === 'silenced') pill.textContent = 'Alarm silenced';
+    else if (reason === 'expired') pill.textContent = 'Alarm stopped (60s finished)';
+    else if (reason === 'accepted' || reason === 'closed' || reason === 'accepted_or_closed') pill.textContent = 'Alarm stopped (handled)';
+    else pill.textContent = 'Alarm stopped';
+  }
+  updateEmergencyVisualAlertFallback();
+}
+
+function startEmergencyAlarm(sosId, roundNum = 0) {
+  stopEmergencyAlarm('restart');
+  state.alarmRemainingSeconds = 60;
+
+  const pill = document.getElementById('fullEmergencyCountdownPill');
+  const banner = document.getElementById('fullEmergencyBanner');
+  if (banner) banner.classList.add('is-alarm-pulsing');
+  if (pill) pill.textContent = `Alarm: ${state.alarmRemainingSeconds}s`;
+
+  const triggerCycle = () => {
+    const ok = playEmergencySound(true);
+    if (!ok) {
+      if (navigator.vibrate) {
+        try { navigator.vibrate([450, 180, 450]); } catch (e) { }
+      }
+    }
+    updateEmergencyVisualAlertFallback();
+  };
+
+  triggerCycle();
+  state.alarmIntervalId = setInterval(() => {
+    if (state.alarmRemainingSeconds <= 0) {
+      stopEmergencyAlarm('expired');
+      return;
+    }
+    triggerCycle();
+  }, 1500);
+
+  state.alarmCountdownId = setInterval(() => {
+    state.alarmRemainingSeconds -= 1;
+    if (state.alarmRemainingSeconds <= 0) {
+      if (sosId) {
+        state.silencedSosRounds[sosId] = roundNum;
+      }
+      stopEmergencyAlarm('expired');
+      return;
+    }
+    if (pill) pill.textContent = `Alarm: ${state.alarmRemainingSeconds}s`;
+  }, 1000);
+}
+
+window.silenceEmergencyAlarmManual = function () {
+  if (state.activeEmergencySosId && state.activeEmergencyAlert) {
+    state.silencedSosRounds[state.activeEmergencySosId] = Number(state.activeEmergencyAlert.realert_count || 0);
+  }
+  stopEmergencyAlarm('silenced');
+};
+
+window.closeFullPageEmergency = function () {
+  if (state.activeEmergencySosId && state.activeEmergencyAlert) {
+    state.silencedSosRounds[state.activeEmergencySosId] = Number(state.activeEmergencyAlert.realert_count || 0);
+  }
+  stopEmergencyAlarm('closed');
+  state.activeEmergencySosId = null;
+  state.activeEmergencyAlert = null;
+  if (state.fullEmergencyMap) {
+    state.fullEmergencyMap.remove();
+    state.fullEmergencyMap = null;
+    state.fullEmergencyMapLayer = null;
+  }
+  const overlay = document.getElementById('fullPageEmergencyOverlay');
+  if (overlay) overlay.style.display = 'none';
+};
+
+async function openPendingSosIfNeeded() {
+  if (!state.pendingSosId) return;
+  const targetId = state.pendingSosId;
+  state.pendingSosId = null;
+
+  try {
+    if (window.location.search.includes('sos=')) {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('sos');
+      window.history.replaceState({}, '', nextUrl.pathname + nextUrl.search);
+    }
+  } catch (e) { }
+
+  const notice = document.getElementById('authPendingSosNotice');
+  if (notice) notice.style.display = 'none';
+
+  if (!state.auth.is_security) {
+    showToast('Only Security Officers and Organisation Admins can view emergency alert details.', 'warning');
+    return;
+  }
+  await openFullPageEmergency(targetId, { startAlarm: true });
+}
+
+function processActiveSosEmergencyState(data) {
+  const list = Array.isArray(data) ? data : [];
+
+  // 1. Sync currently open full-page emergency screen with live updates & stop conditions
+  if (state.activeEmergencySosId) {
+    const current = list.find(item => item.id === state.activeEmergencySosId);
+    if (current) {
+      state.activeEmergencyAlert = current;
+      renderFullPageEmergencyDetails(current);
+      if (current.status !== 'ACTIVE' || current.acknowledged_at) {
+        stopEmergencyAlarm('accepted');
+      }
+    } else {
+      stopEmergencyAlarm('closed');
+      apiFetch(`/api/sos/${state.activeEmergencySosId}/status/`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(updated => {
+          if (updated && state.activeEmergencySosId === updated.id) {
+            state.activeEmergencyAlert = updated;
+            renderFullPageEmergencyDetails(updated);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  // 2. Detect newly arrived SOS or 2-minute re-alert escalation while app is open
+  if (!state.initialActiveSosLoaded) {
+    state.knownActiveSosMap = {};
+    list.forEach(s => {
+      state.knownActiveSosMap[s.id] = {
+        status: s.status,
+        realert_count: Number(s.realert_count || 0),
+        acknowledged_at: s.acknowledged_at || null,
+      };
+    });
+    state.initialActiveSosLoaded = true;
+    return;
+  }
+
+  let alertToOpen = null;
+  list.forEach(s => {
+    const prev = state.knownActiveSosMap[s.id];
+    const currRound = Number(s.realert_count || 0);
+    const isUnackedActive = Boolean(s.is_active) && s.status === 'ACTIVE' && !s.acknowledged_at;
+    const isSilencedForThisRound = state.silencedSosRounds[s.id] === currRound;
+
+    if (isUnackedActive && !isSilencedForThisRound) {
+      if (!prev || currRound > Number(prev.realert_count || 0)) {
+        if (!alertToOpen) alertToOpen = s;
+      }
+    }
+  });
+
+  const nextMap = {};
+  list.forEach(s => {
+    nextMap[s.id] = {
+      status: s.status,
+      realert_count: Number(s.realert_count || 0),
+      acknowledged_at: s.acknowledged_at || null,
+    };
+  });
+  state.knownActiveSosMap = nextMap;
+
+  if (alertToOpen) {
+    showToast(`${state.auth.organisation.name}: ACTIVE SOS ALERT (#SOS-${alertToOpen.id})`, 'danger');
+    openFullPageEmergency(alertToOpen.id, { startAlarm: true, alertObj: alertToOpen });
+  }
+}
+
+window.openFullPageEmergency = async function (sosId, opts = {}) {
+  const overlay = document.getElementById('fullPageEmergencyOverlay');
+  if (!overlay) return;
+
+  let alertObj = opts.alertObj || (state.activeSos || []).find(s => Number(s.id) === Number(sosId));
+  if (!alertObj) {
+    try {
+      const res = await apiFetch(`/api/sos/${sosId}/status/`);
+      if (res.ok) {
+        alertObj = await res.json();
+      }
+    } catch (e) { }
+  }
+  if (!alertObj) {
+    showToast('Could not load emergency alert details.', 'danger');
+    return;
+  }
+
+  state.activeEmergencySosId = alertObj.id;
+  state.activeEmergencyAlert = alertObj;
+  overlay.style.display = 'block';
+  renderFullPageEmergencyDetails(alertObj);
+
+  const shouldAlarm = Boolean(opts.startAlarm) && Boolean(alertObj.is_active) && alertObj.status === 'ACTIVE' && !alertObj.acknowledged_at;
+  if (shouldAlarm) {
+    startEmergencyAlarm(alertObj.id, Number(alertObj.realert_count || 0));
+  } else {
+    stopEmergencyAlarm(alertObj.status === 'ACTIVE' ? 'stopped' : 'accepted');
+  }
+};
+
+function renderFullPageEmergencyDetails(s) {
+  const codeEl = document.getElementById('fullEmergencyCode');
+  const pillsEl = document.getElementById('fullEmergencyPills');
+  const descEl = document.getElementById('fullEmergencyDescription');
+  const timeEl = document.getElementById('fullEmergencyTime');
+  const statusEl = document.getElementById('fullEmergencyStatusText');
+  const studentEl = document.getElementById('fullEmergencyStudentRow');
+  const respEl = document.getElementById('fullEmergencyResponders');
+  const evidenceEl = document.getElementById('fullEmergencyEvidenceBox');
+  const locEl = document.getElementById('fullEmergencyLocationText');
+
+  if (codeEl) codeEl.textContent = `#SOS-${s.id}${Number(s.realert_count || 0) > 0 ? ` | Re-alert #${s.realert_count}` : ''}`;
+
+  const friendlyStatus = s.status === 'ACTIVE' && s.is_unacknowledged ? 'Unacknowledged SOS' : getFriendlySosStatusLabel(s);
+  if (pillsEl) {
+    pillsEl.innerHTML = `
+      <span class="badge-category">${escapeHtml(s.category_display || s.category || 'Other')}</span>
+      <span class="badge-status ${s.is_active ? 'status-pending' : 'status-resolved'}">${escapeHtml(friendlyStatus)}</span>
+    `;
+  }
+  if (descEl) descEl.textContent = s.notes || 'No extra description provided.';
+  if (timeEl) timeEl.textContent = `${formatDate(s.triggered_at)} (${s.time_ago || 'Just now'})`;
+  if (statusEl) statusEl.textContent = friendlyStatus;
+
+  if (studentEl) {
+    const studentName = s.user_name || 'Student';
+    const initials = studentName.split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+    const avatarHtml = s.student_profile_photo
+      ? `<img src="${escapeHtml(s.student_profile_photo)}" alt="Student profile photo" class="sg-profile-avatar" style="width:56px;height:56px;">`
+      : `<div class="sg-profile-avatar" style="width:56px;height:56px;">${escapeHtml(initials)}</div>`;
+    const phoneHtml = s.user_phone
+      ? `<a href="tel:${escapeHtml(String(s.user_phone).replace(/[^\d+]/g, ''))}" style="color:#143629;font-weight:700;text-decoration:underline;">${escapeHtml(s.user_phone)}</a>`
+      : 'No phone listed';
+    studentEl.innerHTML = `
+      ${avatarHtml}
+      <div>
+        <div style="font-size:1.05rem;font-weight:700;color:#111827;">${escapeHtml(studentName)}</div>
+        <div style="font-size:0.9rem;font-weight:600;color:#374151;">Student Profile Photo | ${phoneHtml}</div>
+      </div>
+    `;
+  }
+
+  const responses = Array.isArray(s.officer_responses) ? s.officer_responses : [];
+  if (respEl) {
+    respEl.innerHTML = responses.length
+      ? responses.map(r => `<span class="sg-responder-pill ${r.status === 'EN_ROUTE' ? 'en-route' : ''}">${escapeHtml(r.officer_name)} — ${escapeHtml(r.status_display || r.status)}</span>`).join(' ')
+      : '<span style="font-size:0.95rem;font-weight:600;color:#374151;">Waiting for an officer to accept</span>';
+  }
+
+  if (evidenceEl) {
+    evidenceEl.innerHTML = s.image_evidence
+      ? `<a href="${escapeHtml(s.image_evidence)}" target="_blank" rel="noopener"><img src="${escapeHtml(s.image_evidence)}" alt="SOS Evidence Photo" class="sg-emergency-evidence-img"></a>`
+      : 'No evidence photo attached.';
+  }
+
+  const live = s.live_location || (state.locationMarkers || []).find(m => m.marker_type === 'STUDENT' && s.user && m.user === s.user);
+  const hasLive = live && live.latitude != null && live.longitude != null;
+  const hasTriggerCoords = s.latitude != null && s.longitude != null;
+  const mapLat = hasLive ? Number(live.latitude) : (hasTriggerCoords ? Number(s.latitude) : null);
+  const mapLng = hasLive ? Number(live.longitude) : (hasTriggerCoords ? Number(s.longitude) : null);
+
+  if (locEl) {
+    if (hasLive) {
+      locEl.textContent = `Live GPS: ${mapLat.toFixed(5)}, ${mapLng.toFixed(5)} (${live.zone_name || s.zone_name || 'Campus'})`;
+    } else if (hasTriggerCoords) {
+      locEl.textContent = `${s.zone_name || 'Campus'} (${mapLat.toFixed(5)}, ${mapLng.toFixed(5)})`;
+    } else {
+      locEl.textContent = 'Location not shared (GPS denied by student)';
+    }
+  }
+
+  const acceptBtn = document.getElementById('fullEmergencyAcceptBtn');
+  const dispatchBtn = document.getElementById('fullEmergencyDispatchBtn');
+  const resolveBtn = document.getElementById('fullEmergencyResolveBtn');
+  const canAct = Boolean(state.auth.is_security && s.is_active);
+  if (acceptBtn) acceptBtn.disabled = !canAct;
+  if (dispatchBtn) dispatchBtn.disabled = !canAct;
+  if (resolveBtn) resolveBtn.disabled = !canAct;
+
+  updateFullPageEmergencyMap(mapLat, mapLng, s);
+}
+
+function updateFullPageEmergencyMap(lat, lng, sos) {
+  const container = document.getElementById('fullEmergencyMap');
+  if (!container || typeof L === 'undefined') return;
+
+  if (lat === null || lng === null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    const org = state.auth.organisation;
+    lat = org && org.latitude ? Number(org.latitude) : 12.9716;
+    lng = org && org.longitude ? Number(org.longitude) : 77.5946;
+  }
+
+  if (!state.fullEmergencyMap) {
+    state.fullEmergencyMap = L.map('fullEmergencyMap', { zoomControl: true }).setView([lat, lng], 17);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+    }).addTo(state.fullEmergencyMap);
+    state.fullEmergencyMapLayer = L.layerGroup().addTo(state.fullEmergencyMap);
+  } else {
+    state.fullEmergencyMap.setView([lat, lng], 17);
+  }
+
+  if (state.fullEmergencyMapLayer) {
+    state.fullEmergencyMapLayer.clearLayers();
+    const hasRealCoords = (sos.live_location && sos.live_location.latitude != null) || (sos.latitude != null && sos.longitude != null);
+    if (hasRealCoords) {
+      L.circleMarker([lat, lng], {
+        radius: 11,
+        color: '#ffffff',
+        weight: 3,
+        fillColor: '#b91c1c',
+        fillOpacity: 1,
+      })
+        .bindPopup(`<strong>#SOS-${sos.id}</strong><br>${escapeHtml(sos.user_name || 'Student')}`)
+        .addTo(state.fullEmergencyMapLayer)
+        .openPopup();
+    }
+  }
+  setTimeout(() => {
+    if (state.fullEmergencyMap) state.fullEmergencyMap.invalidateSize();
+  }, 150);
+}
+
+window.handleFullEmergencyAction = async function (action) {
+  if (!state.activeEmergencySosId) return;
+  const sosId = state.activeEmergencySosId;
+  stopEmergencyAlarm('accepted');
+  await handleSosAction(sosId, action);
+  try {
+    const res = await apiFetch(`/api/sos/${sosId}/status/`);
+    if (res.ok) {
+      const updated = await res.json();
+      state.activeEmergencyAlert = updated;
+      renderFullPageEmergencyDetails(updated);
+      if (action === 'RESOLVE' || !updated.is_active) {
+        closeFullPageEmergency();
+      }
+    }
+  } catch (e) { }
 };

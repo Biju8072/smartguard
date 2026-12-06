@@ -14,7 +14,7 @@
   <meta name="theme-color" content="#1f4b3b">
 
   <link rel="stylesheet" href="{% static 'css/leaflet.css' %}">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261206contrast">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261206plain">
 </head>
 <body>
 
@@ -102,7 +102,6 @@
   <!-- Night Safety Banner -->
   <div class="night-advisory-banner" id="nightAdvisoryBanner" style="display: none;">
     <div class="night-advisory-content">
-      <i data-lucide="moon"></i>
       <span id="nightAdvisoryText"></span>
     </div>
   </div>
@@ -148,6 +147,8 @@
         <p id="authSubtitle" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.15rem;">
           Sign in with your authorised account to access your organisation portal.
         </p>
+
+        <div id="authPendingSosNotice" class="sg-sos-error-banner" style="display: none; text-align: left; margin-bottom: 1rem;" role="alert"></div>
 
         <!-- Sign In Form -->
         <form id="loginForm">
@@ -501,7 +502,7 @@
               {% if show_ai_ui %}
               <!-- Subtle Plain Category Helper (Hidden when SHOW_AI_AND_ANALYTICS_UI=False) -->
               <div id="aiLivePreviewBadge" class="sg-category-suggestion" style="display: none;">
-                <span>Suggested type: <strong id="aiCategoryVal">--</strong> • Priority: <strong id="aiSeverityVal">MEDIUM</strong></span>
+                <span>Suggested type: <strong id="aiCategoryVal">--</strong> | Priority: <strong id="aiSeverityVal">MEDIUM</strong></span>
                 <span class="sr-only" id="aiConfidenceVal">--%</span>
                 <span class="sr-only" id="aiConfidenceBar"></span>
                 <span class="sr-only" id="aiRecommendedActionVal">--</span>
@@ -570,10 +571,7 @@
         <div class="sg-card">
           <div class="sg-card-header" style="margin-bottom: 0.75rem;">
             <div>
-              <h3 class="sg-card-title">
-                <i data-lucide="phone" style="width: 18px; height: 18px;"></i>
-                Emergency Contacts
-              </h3>
+              <h3 class="sg-card-title">Emergency Contacts</h3>
               <p class="sg-card-sub">24/7 campus helplines for direct calls.</p>
             </div>
           </div>
@@ -583,10 +581,7 @@
         <div class="sg-card">
           <div class="sg-card-header" style="margin-bottom: 0.75rem;">
             <div>
-              <h3 class="sg-card-title">
-                <i data-lucide="history" style="width: 18px; height: 18px;"></i>
-                My Submitted Reports
-              </h3>
+              <h3 class="sg-card-title">My Submitted Reports</h3>
               <p class="sg-card-sub">Track status updates on your reports.</p>
             </div>
           </div>
@@ -611,7 +606,7 @@
               + Security Marker
             </button>
             <button type="button" class="map-control-btn" id="btnUseMyGpsMarker" onclick="placeGpsMarker()">
-              📍 Pin My GPS
+              Pin My GPS
             </button>
           </div>
           <div id="mapPlacementHint" class="map-placement-hint" style="display: none;">
@@ -624,7 +619,6 @@
         <div class="glass-panel map-inspector-panel">
           <div class="panel-header" style="margin-bottom: 0;">
             <div class="panel-title">
-              <i data-lucide="map-pin"></i>
               <h3>Zone &amp; Markers</h3>
             </div>
             <span class="panel-badge" id="mapOrgBadge">OSM Live</span>
@@ -637,7 +631,7 @@
 
           {% if show_ai_ui %}
           <div style="text-align: center; padding: 0.25rem 0;">
-            <div id="inspectorRiskLevel" class="risk-level-tag risk-low">SAFE • LOW RISK</div>
+            <div id="inspectorRiskLevel" class="risk-level-tag risk-low">SAFE | LOW RISK</div>
             <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.4rem;">
               Risk Score: <strong id="inspectorRiskScore" style="color: #fff;">--%</strong>
             </div>
@@ -684,10 +678,12 @@
               <span style="font-size: 0.72rem; color: var(--text-muted);" id="mapMarkersCount">0</span>
             </div>
             <div id="mapMarkersSummaryList" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 170px; overflow-y: auto;"></div>
-            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); font-size: 0.72rem; color: var(--text-muted);">
-              <span>🔵 Student</span>
-              <span>🛡️ Security</span>
-              <span>🚨 Active SOS</span>
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); font-size: 0.875rem; font-weight: 600; color: #374151;">
+              <span>Student Marker</span>
+              <span>|</span>
+              <span>Security Marker</span>
+              <span>|</span>
+              <span>Active SOS</span>
             </div>
           </div>
         </div>
@@ -805,6 +801,9 @@
       <!-- Compact Campus Security Header -->
       <div id="securityOrgBanner" class="sg-card org-identity-bar sg-org-bar"></div>
 
+      <!-- Emergency Web Push & Alarm Sound Setup (Officers & Admins) -->
+      <div id="securityAlertsSetupCard" class="sg-card sg-alerts-setup-card" style="display: none;"></div>
+
       <!-- Calm All-Clear Bar (Shown when zero active SOS alerts) -->
       <div id="securityAllClearBar" class="sg-all-clear-bar" role="status">
         <div class="sg-all-clear-dot" aria-hidden="true"></div>
@@ -818,7 +817,6 @@
       <div class="sg-card sg-sec-sos-panel" id="activeSosAlarmPanel" style="display: none;">
         <div class="sg-sec-sos-header">
           <div class="sg-sec-sos-title">
-            <i data-lucide="alert-triangle" style="width: 18px; height: 18px;"></i>
             <span>Active Emergency Alerts</span>
           </div>
           <span class="sg-sec-urgent-pill">Needs Attention</span>
@@ -831,9 +829,6 @@
         <div class="sg-card kpi-card sg-kpi-card">
           <div class="kpi-top">
             <span class="kpi-title">Active SOS</span>
-            <div class="kpi-icon-wrap sg-kpi-icon-red">
-              <i data-lucide="bell"></i>
-            </div>
           </div>
           <div class="kpi-val sg-kpi-val-red" id="kpiActiveSos">0</div>
         </div>
@@ -841,9 +836,6 @@
         <div class="sg-card kpi-card sg-kpi-card">
           <div class="kpi-top">
             <span class="kpi-title">Pending Reports</span>
-            <div class="kpi-icon-wrap sg-kpi-icon-amber">
-              <i data-lucide="clock"></i>
-            </div>
           </div>
           <div class="kpi-val sg-kpi-val-amber" id="kpiPending">0</div>
         </div>
@@ -851,9 +843,6 @@
         <div class="sg-card kpi-card sg-kpi-card">
           <div class="kpi-top">
             <span class="kpi-title">Resolved</span>
-            <div class="kpi-icon-wrap sg-kpi-icon-green">
-              <i data-lucide="check-circle-2"></i>
-            </div>
           </div>
           <div class="kpi-val sg-kpi-val-green" id="kpiResolved">0</div>
         </div>
@@ -866,10 +855,7 @@
         <div class="sg-card">
           <div class="sg-card-header" style="flex-wrap: wrap;">
             <div>
-              <h3 class="sg-card-title">
-                <i data-lucide="shield-check" style="width: 18px; height: 18px;"></i>
-                Incident Reports Queue
-              </h3>
+              <h3 class="sg-card-title">Incident Reports Queue</h3>
               <p class="sg-card-sub">Review student descriptions, locations, and photos to dispatch help.</p>
             </div>
             <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
@@ -921,10 +907,7 @@
         <div class="sg-card sg-sec-map-card">
           <div class="sg-card-header">
             <div>
-              <h3 class="sg-card-title">
-                <i data-lucide="map" style="width: 18px; height: 18px;"></i>
-                Live Dispatch Map
-              </h3>
+              <h3 class="sg-card-title">Live Dispatch Map</h3>
               <p class="sg-card-sub">Shows active SOS pins, live student locations, and officer patrols.</p>
             </div>
             <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
@@ -956,15 +939,15 @@
       <!-- Organisation Header Card -->
       <div id="orgAdminOverviewCard" class="glass-panel org-identity-bar" style="margin-bottom: 1rem;"></div>
 
+      <!-- Emergency Web Push & Alarm Sound Setup (Officers & Admins) -->
+      <div id="orgAdminAlertsSetupCard" class="sg-card sg-alerts-setup-card" style="display: none;"></div>
+
       <!-- Unacknowledged SOS Indicator Banner -->
       <div id="orgAdminUnackSosBanner" style="display: none; margin-bottom: 1rem;"></div>
 
       <!-- Real Live Organisation Summary Grid (No synthetic metrics) -->
       <div class="sg-admin-kpi-grid" id="adminStatsGrid">
         <div class="sg-admin-kpi-tile">
-          <div class="sg-admin-kpi-icon danger" aria-hidden="true">
-            <i data-lucide="bell-ring"></i>
-          </div>
           <div>
             <div class="sg-admin-kpi-top">
               <strong id="adminStatActiveSos">0</strong>
@@ -975,9 +958,6 @@
         </div>
 
         <div class="sg-admin-kpi-tile">
-          <div class="sg-admin-kpi-icon sage" aria-hidden="true">
-            <i data-lucide="map-pin"></i>
-          </div>
           <div>
             <div class="sg-admin-kpi-top">
               <strong id="adminStatZones">0</strong>
@@ -988,9 +968,6 @@
         </div>
 
         <div class="sg-admin-kpi-tile">
-          <div class="sg-admin-kpi-icon sage" aria-hidden="true">
-            <i data-lucide="users"></i>
-          </div>
           <div>
             <div class="sg-admin-kpi-top">
               <strong id="adminStatMembers">0</strong>
@@ -1001,9 +978,6 @@
         </div>
 
         <div class="sg-admin-kpi-tile">
-          <div class="sg-admin-kpi-icon sand" aria-hidden="true">
-            <i data-lucide="user-check"></i>
-          </div>
           <div>
             <div class="sg-admin-kpi-top">
               <strong id="adminStatPending">0</strong>
@@ -1035,12 +1009,9 @@
         <div class="grid-2">
           <div class="glass-panel sg-link-card">
             <div class="sg-link-card-head">
-              <div style="display:flex; align-items:center; gap:0.75rem;">
-                <div class="sg-link-icon sage" aria-hidden="true"><i data-lucide="graduation-cap"></i></div>
-                <div>
-                  <h3 style="margin:0; font-size:1.05rem;">Student Joining Link</h3>
-                  <div class="sg-link-sub">Self-registration invite URL</div>
-                </div>
+              <div>
+                <h3 style="margin:0; font-size:1.05rem;">Student Joining Link</h3>
+                <div class="sg-link-sub">Self-registration invite URL</div>
               </div>
               <span class="badge-category">Role: STUDENT</span>
             </div>
@@ -1066,12 +1037,9 @@
 
           <div class="glass-panel sg-link-card">
             <div class="sg-link-card-head">
-              <div style="display:flex; align-items:center; gap:0.75rem;">
-                <div class="sg-link-icon sage" aria-hidden="true"><i data-lucide="shield"></i></div>
-                <div>
-                  <h3 style="margin:0; font-size:1.05rem;">Security Officer Joining Link</h3>
-                  <div class="sg-link-sub">Authorised patrol staff invite</div>
-                </div>
+              <div>
+                <h3 style="margin:0; font-size:1.05rem;">Security Officer Joining Link</h3>
+                <div class="sg-link-sub">Authorised patrol staff invite</div>
               </div>
               <span class="badge-category">Role: SECURITY</span>
             </div>
@@ -1102,7 +1070,6 @@
         <div class="glass-panel">
           <div class="panel-header" style="margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
             <div class="panel-title">
-              <i data-lucide="users"></i>
               <h3>Pending Requests, Students &amp; Security Officers</h3>
             </div>
             <button type="button" class="btn-header-demo" onclick="loadOrgAdminData()">
@@ -1138,7 +1105,6 @@
           <div class="glass-panel">
             <div class="panel-header" style="margin-bottom: 1rem;">
               <div class="panel-title">
-                <i data-lucide="bell-ring"></i>
                 <h3>All Organisation SOS Alerts</h3>
               </div>
               <button type="button" class="btn-header-demo" onclick="loadOrgAdminData()">
@@ -1155,7 +1121,6 @@
           <div class="glass-panel">
             <div class="panel-header" style="margin-bottom: 1rem;">
               <div class="panel-title">
-                <i data-lucide="shield-check"></i>
                 <h3>Officer Activity &amp; Emergency History</h3>
               </div>
             </div>
@@ -1182,7 +1147,6 @@
           <div class="glass-panel">
             <div class="panel-header" style="margin-bottom: 1rem;">
               <div class="panel-title">
-                <i data-lucide="map-pin"></i>
                 <h3>Campus Zones</h3>
               </div>
             </div>
@@ -1219,7 +1183,6 @@
           <div class="glass-panel">
             <div class="panel-header" style="margin-bottom: 1rem;">
               <div class="panel-title">
-                <i data-lucide="phone"></i>
                 <h3>Emergency Helplines</h3>
               </div>
             </div>
@@ -1256,7 +1219,6 @@
         <div class="glass-panel" style="max-width: 640px;">
           <div class="panel-header" style="margin-bottom: 1rem;">
             <div class="panel-title">
-              <i data-lucide="settings"></i>
               <h3>Organisation Profile &amp; Branding</h3>
             </div>
           </div>
@@ -1309,7 +1271,6 @@
         <div class="glass-panel">
           <div class="panel-header" style="margin-bottom: 1rem;">
             <div class="panel-title">
-              <i data-lucide="file-text"></i>
               <h3>Security &amp; Admin Audit Logs</h3>
             </div>
           </div>
@@ -1341,7 +1302,7 @@
   <div class="modal-backdrop" id="sosActiveModal" role="dialog" aria-modal="true" aria-labelledby="sosModalTitle">
     <div class="modal-box">
       <div class="modal-header" style="border-color: rgba(239, 68, 68, 0.3);">
-        <h3 class="modal-title" id="sosModalTitle" style="color: #991b1b;">🚨 SOS Alert Sent</h3>
+        <h3 class="modal-title" id="sosModalTitle" style="color: #991b1b;">SOS Alert Sent</h3>
         <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
       </div>
       <div class="modal-body" id="sosModalDetails"></div>
@@ -1388,6 +1349,63 @@
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.75rem;">
         <button type="button" class="btn-secondary" onclick="closeAllModals()">Cancel</button>
         <button type="button" class="btn-primary-action" id="confirmModalActionBtn" style="width: auto;">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Page Security & Admin Emergency Alert Screen (60s Repeating Alarm) -->
+  <div class="sg-emergency-fullscreen" id="fullPageEmergencyOverlay" role="alertdialog" aria-modal="true" aria-labelledby="fullEmergencyHeading" style="display: none;">
+    <div class="sg-emergency-shell">
+      <div class="sg-emergency-banner" id="fullEmergencyBanner">
+        <div class="sg-emergency-banner-left">
+          <div class="sg-emergency-kicker" id="fullEmergencyCode">#SOS</div>
+          <h2 class="sg-emergency-title" id="fullEmergencyHeading">EMERGENCY</h2>
+        </div>
+        <div class="sg-emergency-countdown-wrap">
+          <span class="sg-emergency-countdown-pill" id="fullEmergencyCountdownPill">Alarm: 60s</span>
+          <button type="button" class="sg-emergency-close-top" id="fullEmergencyCloseTopBtn" onclick="closeFullPageEmergency()">Close</button>
+        </div>
+      </div>
+
+      <div id="fullEmergencyVisualAlertBanner" class="sg-emergency-visual-alert" style="display: none;" onclick="unlockAndPlayFullEmergencyAlarm()" role="button" tabindex="0">
+        <strong>Sound blocked by browser until tapped.</strong> Visual emergency alert and phone vibration are active — tap here or tap <strong>Silence alarm</strong> after enabling sound to hear the alarm.
+      </div>
+
+      <div class="sg-emergency-actions-bar" id="fullEmergencyActionsBar">
+        <button type="button" class="sg-emg-btn sg-emg-accept" id="fullEmergencyAcceptBtn" onclick="handleFullEmergencyAction('ACKNOWLEDGE')">Accept</button>
+        <button type="button" class="sg-emg-btn sg-emg-dispatch" id="fullEmergencyDispatchBtn" onclick="handleFullEmergencyAction('DISPATCH')">En Route</button>
+        <button type="button" class="sg-emg-btn sg-emg-resolve" id="fullEmergencyResolveBtn" onclick="handleFullEmergencyAction('RESOLVE')">Resolve</button>
+        <button type="button" class="sg-emg-btn sg-emg-silence" id="fullEmergencySilenceBtn" onclick="silenceEmergencyAlarmManual()">Silence alarm</button>
+        <button type="button" class="sg-emg-btn sg-emg-close" id="fullEmergencyCloseBtn" onclick="closeFullPageEmergency()">Close</button>
+      </div>
+
+      <div class="sg-emergency-grid">
+        <div class="sg-card sg-emergency-card">
+          <div class="sg-emergency-meta-pills" id="fullEmergencyPills"></div>
+          <div class="sg-emergency-section-label">What happened</div>
+          <div class="sg-emergency-description" id="fullEmergencyDescription">--</div>
+          <div class="sg-emergency-meta-row">
+            <div><strong>SOS Time:</strong> <span id="fullEmergencyTime">--</span></div>
+            <div><strong>Current Status:</strong> <span id="fullEmergencyStatusText">--</span></div>
+          </div>
+          <div class="sg-emergency-section-label" style="margin-top: 0.9rem;">Student &amp; Profile Photo</div>
+          <div class="sg-emergency-student-row" id="fullEmergencyStudentRow"></div>
+          <div class="sg-emergency-section-label" style="margin-top: 0.9rem;">Responding Officers</div>
+          <div class="sg-emergency-responders" id="fullEmergencyResponders"></div>
+        </div>
+
+        <div class="sg-emergency-media-col">
+          <div class="sg-card sg-emergency-card">
+            <div class="sg-emergency-section-label">Emergency Evidence Photo (Separate from Profile Photo)</div>
+            <div id="fullEmergencyEvidenceBox" class="sg-emergency-evidence-box">No evidence photo attached.</div>
+          </div>
+
+          <div class="sg-card sg-emergency-card">
+            <div class="sg-emergency-section-label">Live Location Map</div>
+            <div id="fullEmergencyLocationText" class="sg-emergency-loc-text">--</div>
+            <div id="fullEmergencyMap" class="sg-emergency-map" role="region" aria-label="Emergency Live Location Map"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1535,7 +1553,7 @@
   <script src="{% static 'js/leaflet.js' %}"></script>
   <script src="{% static 'js/chart.min.js' %}"></script>
   <script src="{% static 'js/lucide.min.js' %}"></script>
-  <script src="{% static 'js/app.js' %}?v=20261206sosfix"></script>
+  <script src="{% static 'js/app.js' %}?v=20261206plain"></script>
 
 </body>
 </html>

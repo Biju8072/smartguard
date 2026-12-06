@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 from .escalation import find_nearest_security_officers, run_sos_escalation_cycle
 from .models import (
     AuditLog, CampusZone, EmergencyContact, Incident, LiveLocationMarker, Notification,
-    Organisation, OrganisationInvitation, OrganisationMembership, SOSAlert,
+    Organisation, OrganisationInvitation, OrganisationMembership, PushSubscription, SOSAlert,
     SOSNotificationAttempt, SOSOfficerResponse, UserProfile
 )
 from .ml.predictor import classify_incident_text, predict_zone_risk
@@ -1177,8 +1177,8 @@ class MultiOrganisationSmartGuardTests(TestCase):
             'Student Login',
             'Security Login',
             'Admin Login',
-            'style.css?v=20261206contrast',
-            'app.js?v=20261206sosfix',
+            'style.css?v=20261206plain',
+            'app.js?v=20261206plain',
         ):
             self.assertIn(expected, home_html)
         for removed in ('sos-type-pill', 'Silent SOS', 'portal-feature-list', 'Protect Every Campus'):
@@ -1497,6 +1497,273 @@ class MultiOrganisationSmartGuardTests(TestCase):
             format='json',
         )
         self.assertEqual(res_nan.status_code, 400)
+
+    def test_web_push_recipients_org_isolation_payload_and_realert(self):
+        # 1. Subscribe approved security & admin in Org A, and security in Org B
+        self.assertEqual(self.anon_client.get(reverse('push-public-key')).status_code, 401)
+        self.assertEqual(
+            self.client_a_stu.post(
+                reverse('push-subscribe'),
+                {'endpoint': 'https://push.example/stu-a', 'keys': {'p256dh': 'k1', 'auth': 'a1'}},
+                format='json',
+            ).status_code,
+            403,
+        )
+
+        self.assertEqual(
+            self.client_a_sec.post(
+                reverse('push-subscribe'),
+                {'endpoint': 'https://push.example/sec-a', 'keys': {'p256dh': 'p256_sa', 'auth': 'auth_sa'}},
+                format='json',
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client_a_admin.post(
+                reverse('push-subscribe'),
+                {'endpoint': 'https://push.example/admin-a', 'keys': {'p256dh': 'p256_aa', 'auth': 'auth_aa'}},
+                format='json',
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client_b_sec.post(
+                reverse('push-subscribe'),
+                {'endpoint': 'https://push.example/sec-b', 'keys': {'p256dh': 'p256_sb', 'auth': 'auth_sb'}},
+                format='json',
+            ).status_code,
+            201,
+        )
+
+        # Pending officer subscription must never receive pushes
+        pend_sec = User.objects.create_user(username='pend_push_sec', password='Password123!')
+        OrganisationMembership.objects.create(user=pend_sec, organisation=self.org_a, role='SECURITY', status='PENDING')
+        PushSubscription.objects.create(
+            user=pend_sec,
+            organisation=self.org_a,
+            endpoint='https://push.example/pend-sec-a',
+            keys={'p256dh': 'p', 'auth': 'a'},
+        )
+
+        # Cross-org unsubscribe attempt cannot remove Org A subscription
+        unsub_cross = self.client_b_sec.post(
+            reverse('push-unsubscribe'),
+            {'endpoint': 'https://push.example/sec-a'},
+            format='json',
+        )
+        self.assertEqual(unsub_cross.status_code, 200)
+        self.assertEqual(unsub_cross.json()['unsubscribed'], 0)
+        self.assertTrue(PushSubscription.objects.filter(endpoint='https://push.example/sec-a').exists())
+
+        long_desc = 'Student collapsed near library north staircase and needs medical aid immediately right now!'
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16), color=(220, 38, 38)).save(buf, format='PNG')
+        buf.seek(0)
+        photo = SimpleUploadedFile('sos_push.png', buf.read(), content_type='image/png')
+
+        with override_settings(
+            VAPID_PUBLIC_KEY='test-pub-key',
+            VAPID_PRIVATE_KEY='test-priv-key',
+            VAPID_CLAIM_EMAIL='alerts@smartguard.local',
+        ):
+            with patch('pywebpush.webpush') as mock_webpush:
+                sos_res = self.client_a_stu.post(
+                    reverse('sos-trigger'),
+                    {
+                        'latitude': '10.9362',
+                        'longitude': '76.7441',
+                        'category': 'MEDICAL',
+                        'notes': long_desc,
+                        'image_evidence': photo,
+                    },
+                    format='multipart',
+                )
+                self.assertEqual(sos_res.status_code, 201)
+                sos_id = sos_res.json()['id']
+
+                called_endpoints = {c.kwargs['subscription_info']['endpoint'] for c in mock_webpush.call_args_list}
+                self.assertEqual(called_endpoints, {'https://push.example/sec-a', 'https://push.example/admin-a'})
+                for call in mock_webpush.call_args_list:
+                    payload = json.loads(call.kwargs['data'])
+                    self.assertEqual(payload['title'], 'EMERGENCY: Medical emergency')
+                    self.assertIn(long_desc[:80], payload['body'])
+                    self.assertEqual(payload['sos_id'], sos_id)
+                    self.assertEqual(payload['url'], f'/?sos={sos_id}')
+                    self.assertNotIn('10.9362', call.kwargs['data'])
+                    self.assertNotIn('evidence', call.kwargs['data'])
+
+                # 2-minute re-alert pushes again only to subscribed Org A officers/admins
+                mock_webpush.reset_mock()
+                SOSAlert.objects.filter(pk=sos_id).update(triggered_at=timezone.now() - timedelta(seconds=130))
+                res_cycle = run_sos_escalation_cycle(now=timezone.now())
+                self.assertEqual(res_cycle['realerted'], 1)
+                realert_endpoints = {c.kwargs['subscription_info']['endpoint'] for c in mock_webpush.call_args_list}
+                self.assertEqual(realert_endpoints, {'https://push.example/sec-a', 'https://push.example/admin-a'})
+                first_realert_payload = json.loads(mock_webpush.call_args_list[0].kwargs['data'])
+                self.assertTrue(first_realert_payload['is_realert'])
+
+        SOSAlert.objects.filter(pk=sos_id).delete()
+
+    def test_web_push_expired_subscription_removal_and_failure_does_not_block_sos(self):
+        from types import SimpleNamespace
+        from pywebpush import WebPushException
+
+        PushSubscription.objects.create(
+            user=self.sec_a,
+            organisation=self.org_a,
+            endpoint='https://push.example/expired-410',
+            keys={'p256dh': 'k1', 'auth': 'a1'},
+        )
+        PushSubscription.objects.create(
+            user=self.admin_a,
+            organisation=self.org_a,
+            endpoint='https://push.example/expired-404',
+            keys={'p256dh': 'k2', 'auth': 'a2'},
+        )
+        PushSubscription.objects.create(
+            user=self.sec_a,
+            organisation=self.org_a,
+            endpoint='https://push.example/transient-500',
+            keys={'p256dh': 'k3', 'auth': 'a3'},
+        )
+
+        def fake_webpush(subscription_info, **kwargs):
+            ep = subscription_info['endpoint']
+            if ep.endswith('410'):
+                raise WebPushException('Gone', response=SimpleNamespace(status_code=410))
+            if ep.endswith('404'):
+                raise WebPushException('Not Found', response=SimpleNamespace(status_code=404))
+            raise RuntimeError('Simulated push gateway error')
+
+        with override_settings(
+            VAPID_PUBLIC_KEY='test-pub-key',
+            VAPID_PRIVATE_KEY='test-priv-key',
+            VAPID_CLAIM_EMAIL='mailto:alerts@smartguard.local',
+        ):
+            with patch('pywebpush.webpush', side_effect=fake_webpush):
+                with self.assertLogs('safety_api.push', level='ERROR') as cm:
+                    res = self.client_a_stu.post(
+                        reverse('sos-trigger'),
+                        {'category': 'FIRE', 'notes': 'Push failure isolation test'},
+                        format='json',
+                    )
+
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(SOSAlert.objects.filter(pk=res.json()['id'], category='FIRE').exists())
+        self.assertFalse(PushSubscription.objects.filter(endpoint='https://push.example/expired-410').exists())
+        self.assertFalse(PushSubscription.objects.filter(endpoint='https://push.example/expired-404').exists())
+        self.assertTrue(PushSubscription.objects.filter(endpoint='https://push.example/transient-500').exists())
+        self.assertIn('Web push failed', '\n'.join(cm.output))
+
+    def test_web_push_missing_vapid_keys_and_unsubscribe_on_logout_and_removal(self):
+        from django.core.management import call_command
+
+        # 1. Missing VAPID keys: public-key endpoint reports Alerts not configured, SOS succeeds without calling webpush
+        with override_settings(VAPID_PUBLIC_KEY='', VAPID_PRIVATE_KEY='', VAPID_CLAIM_EMAIL=''):
+            key_res = self.client_a_sec.get(reverse('push-public-key'))
+            self.assertEqual(key_res.status_code, 200)
+            self.assertEqual(key_res.json()['configured'], False)
+            self.assertEqual(key_res.json()['public_key'], '')
+            self.assertEqual(key_res.json()['message'], 'Alerts not configured')
+
+            self.client_a_sec.post(
+                reverse('push-subscribe'),
+                {'endpoint': 'https://push.example/sec-a-no-vapid', 'keys': {'p256dh': 'p1', 'auth': 'a1'}},
+                format='json',
+            )
+            with patch('pywebpush.webpush') as mock_webpush:
+                sos_res = self.client_a_stu.post(
+                    reverse('sos-trigger'),
+                    {'category': 'OTHER', 'notes': 'SOS without VAPID env keys'},
+                    format='json',
+                )
+                self.assertEqual(sos_res.status_code, 201)
+                mock_webpush.assert_not_called()
+
+        # 2. Management command prints fresh VAPID keys cleanly
+        out = io.StringIO()
+        call_command('generate_vapid_keys', stdout=out)
+        cmd_out = out.getvalue()
+        self.assertIn('VAPID_PUBLIC_KEY=', cmd_out)
+        self.assertIn('VAPID_PRIVATE_KEY=', cmd_out)
+        self.assertIn('VAPID_CLAIM_EMAIL=', cmd_out)
+
+        # 3. Unsubscribe on logout removes user's push subscription
+        self.assertTrue(PushSubscription.objects.filter(user=self.sec_a, organisation=self.org_a).exists())
+        self.assertEqual(self.client_a_sec.post(reverse('auth-logout'), {}, format='json').status_code, 200)
+        self.assertFalse(PushSubscription.objects.filter(user=self.sec_a, organisation=self.org_a).exists())
+
+        # 4. Removing a member immediately removes their push subscriptions in that organisation
+        PushSubscription.objects.create(
+            user=self.sec_a,
+            organisation=self.org_a,
+            endpoint='https://push.example/sec-a-removed',
+            keys={'p256dh': 'p2', 'auth': 'a2'},
+        )
+        sec_mem = OrganisationMembership.objects.get(user=self.sec_a, organisation=self.org_a)
+        rem_res = self.client_a_admin.post(
+            reverse('organisation-member-action', args=[self.org_a.id, sec_mem.id]),
+            {'action': 'REMOVE'},
+            format='json',
+        )
+        self.assertEqual(rem_res.status_code, 200)
+        self.assertFalse(PushSubscription.objects.filter(user=self.sec_a, organisation=self.org_a).exists())
+
+        # 5. Verify Service Worker & Frontend markup contain required Web Push & Full-Page Emergency controls
+        sw_res = self.anon_client.get(reverse('pwa-service-worker'))
+        sw_text = sw_res.content.decode('utf-8')
+        for sw_tok in ("addEventListener('push'", "requireInteraction: true", "renotify: true", "addEventListener('notificationclick'", "'/api/'"):
+            self.assertIn(sw_tok, sw_text)
+        home_html = self.anon_client.get(reverse('frontend-home')).content.decode('utf-8')
+        for html_tok in ('fullPageEmergencyOverlay', 'fullEmergencySilenceBtn', 'securityAlertsSetupCard', 'orgAdminAlertsSetupCard'):
+            self.assertIn(html_tok, home_html)
+
+    def test_no_emoji_or_pictographic_characters_in_ui_and_messages(self):
+        import pathlib
+        import re
+        from django.conf import settings
+        from .escalation import _build_sos_message
+        from .push import build_sos_push_payload
+
+        emoji_re = re.compile(r'[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]')
+        base_dir = pathlib.Path(settings.BASE_DIR)
+        files_to_scan = [
+            base_dir / 'templates' / 'index.html',
+            base_dir / 'static' / 'js' / 'app.js',
+            base_dir / 'static' / 'css' / 'style.css',
+            base_dir / 'static' / 'sw.js',
+            base_dir / 'static' / 'manifest.webmanifest',
+            base_dir / 'safety_api' / 'escalation.py',
+            base_dir / 'safety_api' / 'notifications.py',
+            base_dir / 'safety_api' / 'push.py',
+            base_dir / 'safety_api' / 'models.py',
+            base_dir / 'safety_api' / 'serializers.py',
+            base_dir / 'safety_api' / 'views.py',
+            base_dir / 'safety_api' / 'org_views.py',
+        ]
+        found = []
+        for path in files_to_scan:
+            text = path.read_text(encoding='utf-8')
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if emoji_re.search(line):
+                    found.append(f'{path.relative_to(base_dir)}:{lineno}: {line.strip()[:80]}')
+        self.assertEqual(found, [], f'Unexpected emoji characters found:\n' + '\n'.join(found))
+
+        sos_res = self.client_a_stu.post(
+            reverse('sos-trigger'),
+            {'category': 'MEDICAL', 'notes': 'Emoji check on generated messages'},
+            format='json',
+        )
+        self.assertEqual(sos_res.status_code, 201)
+        alert = SOSAlert.objects.get(pk=sos_res.json()['id'])
+        self.assertFalse(emoji_re.search(_build_sos_message(alert, round_num=0)))
+        self.assertFalse(emoji_re.search(_build_sos_message(alert, round_num=1)))
+        push_payload = json.dumps(build_sos_push_payload(alert, round_num=0))
+        self.assertFalse(emoji_re.search(push_payload))
+        for notif in Notification.objects.filter(sos_alert=alert):
+            self.assertFalse(emoji_re.search(notif.title))
+            self.assertFalse(emoji_re.search(notif.message))
+        SOSAlert.objects.filter(pk=alert.id).delete()
 
 
 

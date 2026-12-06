@@ -370,7 +370,7 @@ class SOSAlert(models.Model):
         ]
 
     def __str__(self):
-        return f"🚨 SOS [{self.status}] from {self.user_name or 'Anonymous'} at {self.triggered_at.strftime('%H:%M:%S')}"
+        return f"SOS [{self.status}] from {self.user_name or 'Anonymous'} at {self.triggered_at.strftime('%H:%M:%S')}"
 
 
 class CampusSafetyHotspot(models.Model):
@@ -551,3 +551,22 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"[{self.notification_type}] -> {self.recipient.username}: {self.title}"
+
+
+class PushSubscription(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='push_subscriptions')
+    organisation = models.ForeignKey(Organisation, on_delete=models.CASCADE, related_name='push_subscriptions')
+    endpoint = models.URLField(max_length=1000, unique=True)
+    keys = models.JSONField(default=dict)
+    user_agent = models.CharField(max_length=512, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['organisation', 'user']),
+        ]
+
+    def __str__(self):
+        return f"PushSub#{self.id} ({self.user.username} @ {self.organisation.organisation_code})"
