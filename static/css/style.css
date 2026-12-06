@@ -4331,10 +4331,10 @@ body {
   --danger-light: #b91c1c;
   --danger-bg: #f3d9d4;
 
-  --text-main: #1c2823;
-  --text-secondary: #434f49;
-  --text-muted: #667069;
-  --text-dim: #667069;
+  --text-main: #111827;
+  --text-secondary: #1f2937;
+  --text-muted: #374151;
+  --text-dim: #374151;
 }
 
 body,
@@ -4862,4 +4862,396 @@ body.orgadmin-theme .modal-footer {
   .sg-admin-subnav {
     padding: 0.35rem !important;
   }
+}
+
+.sg-call-security-btn.is-disabled,
+.sg-call-security-btn[aria-disabled="true"] {
+  background: #e6e0d2 !important;
+  border: 1.5px solid #9ca3af !important;
+  color: #1f2937 !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ========================================================
+   WCAG AA HIGH-CONTRAST TYPOGRAPHY & COLOR SYSTEM OVERRIDES
+   ======================================================== */
+html, body {
+  font-size: 16px;
+  font-weight: 400;
+  color: #111827 !important;
+}
+
+body p,
+body.orgadmin-theme p,
+body.student-theme p,
+body.security-theme p {
+  color: #1f2937 !important;
+  font-weight: 400;
+}
+
+body h1, body h2, body h3, body h4, body h5, body h6,
+body .modal-title,
+body.orgadmin-theme .modal-title,
+body.student-theme .modal-title,
+body.security-theme .modal-title {
+  color: #111827 !important;
+}
+
+/* Form Placeholders (>= 4.5:1 on light inputs) */
+input::placeholder,
+textarea::placeholder,
+.form-input::placeholder,
+.form-textarea::placeholder,
+.search-input-wrap input::placeholder,
+body.student-theme .form-input::placeholder,
+body.student-theme .form-textarea::placeholder,
+body.security-theme .form-input::placeholder,
+body.security-theme .form-textarea::placeholder {
+  color: #4b5563 !important;
+  opacity: 1 !important;
+}
+
+/* Focus Outlines Visible Everywhere */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #1f4b3b !important;
+  outline-offset: 2px !important;
+}
+
+.org-identity-bar button:focus-visible,
+.org-identity-bar a:focus-visible {
+  outline: 3px solid #ffffff !important;
+}
+
+/* Minimum 14px + Semi-Bold (600) for Labels, Hints, Subtitles, Timestamps */
+.brand-title .brand-subtitle,
+body.student-theme .brand-title .brand-subtitle,
+body.security-theme .brand-title .brand-subtitle,
+body.orgadmin-theme .brand-title .brand-subtitle,
+.sg-role-pill,
+.sg-card-sub,
+.sg-link-sub,
+.sg-link-meta,
+.sg-admin-kpi-label,
+.sg-review-label,
+.sg-guided-kicker,
+.sg-guided-call-unset,
+.sg-anon-card small,
+.sg-gps-toggle-text small,
+.sg-step-label,
+.sg-officers-label,
+.sg-esc-history-title,
+.sg-empty-sub,
+.sg-incident-meta,
+.sg-td-loc,
+.notif-open-hint,
+.notif-item-time,
+.notif-empty,
+.sg-sos-time,
+.sg-sos-loc {
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+  color: #374151 !important;
+  opacity: 1 !important;
+}
+
+/* Specific Dark Labels & Headings */
+.sg-guided-kicker {
+  color: #143629 !important;
+  font-weight: 700 !important;
+}
+
+.sg-review-label {
+  color: #1f2937 !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.03em;
+}
+
+.sg-review-val,
+.sg-guided-title,
+.sg-guided-desc,
+.sg-guided-consent,
+.sg-landing-sub,
+.sg-link-desc {
+  color: #111827 !important;
+  font-size: 1rem !important;
+  opacity: 1 !important;
+}
+
+.sg-landing-sub,
+.sg-guided-desc,
+.sg-guided-consent,
+.sg-link-desc {
+  color: #1f2937 !important;
+}
+
+/* Cancel, Back, and Secondary Buttons (>= 4.5:1) */
+body .btn-secondary,
+body .sg-btn-outline,
+.sg-portal-btn,
+.sg-btn-cancel-sos,
+.notif-mark-all-btn,
+.table-action-btn,
+.map-control-btn {
+  background: #f5f1e8 !important;
+  color: #111827 !important;
+  border: 1.5px solid #9ca3af !important;
+  font-size: 0.9375rem !important;
+  font-weight: 600 !important;
+  opacity: 1 !important;
+}
+
+body .btn-secondary:hover,
+body .sg-btn-outline:hover,
+.sg-portal-btn:hover,
+.sg-btn-cancel-sos:hover,
+.notif-mark-all-btn:hover,
+.table-action-btn:hover {
+  background: #e6e0d2 !important;
+  color: #111827 !important;
+  border-color: #6b7280 !important;
+}
+
+/* High-Contrast Primary & Emergency Action Buttons */
+body .btn-primary-action,
+.sg-portal-btn.sg-portal-primary {
+  background: #1f4b3b !important;
+  color: #ffffff !important;
+  border: 1.5px solid #143629 !important;
+  font-weight: 700 !important;
+}
+
+.btn-giant-sos.sg-btn-sos,
+.sg-send-sos-btn {
+  background: #b91c1c !important;
+  color: #ffffff !important;
+  border: 1.5px solid #991b1b !important;
+}
+.btn-giant-sos.sg-btn-sos:hover,
+.sg-send-sos-btn:hover {
+  background: #991b1b !important;
+}
+.btn-giant-sos.sg-btn-sos .sos-subtext {
+  font-size: 0.9rem !important;
+  font-weight: 600 !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+}
+
+/* Emergency-Number Bar When Unset */
+.sg-guided-call-strip {
+  background: #ece6d8 !important;
+  border-bottom: 1px solid #bdb4a2 !important;
+}
+.sg-guided-call-unset,
+#callCampusSecurityUnset {
+  color: #1f2937 !important;
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+}
+.sg-call-security-btn {
+  background: #dce6df !important;
+  border: 1.5px solid #6b9078 !important;
+  color: #143629 !important;
+  font-size: 0.95rem !important;
+  font-weight: 700 !important;
+}
+
+/* Status Badges, Pills & Category Tags (Icon/Border + Text, >= 4.5:1) */
+.badge-category,
+body.orgadmin-theme .badge-category,
+.sg-mini-pill.sage,
+.sg-role-pill {
+  background: #dce6df !important;
+  color: #143629 !important;
+  border: 1px solid #86a893 !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+.badge-status.status-pending,
+body.orgadmin-theme .badge-status.status-pending,
+.sg-mini-pill.danger,
+.sg-tab-urgent {
+  background: #fee2e2 !important;
+  color: #7f1d1d !important;
+  border: 1px solid #f87171 !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+.badge-status.status-dispatched,
+.badge-status.status-investigating,
+body.orgadmin-theme .badge-status.status-dispatched,
+.sg-responder-pill {
+  background: #dbeafe !important;
+  color: #1e3a8a !important;
+  border: 1px solid #93c5fd !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+.sg-responder-pill.en-route,
+.sg-mini-pill.sand {
+  background: #fef3c7 !important;
+  color: #78350f !important;
+  border: 1px solid #d97706 !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+.badge-status.status-resolved,
+body.orgadmin-theme .badge-status.status-resolved,
+.sg-gps-badge.on {
+  background: #dce6df !important;
+  color: #143629 !important;
+  border: 1px solid #6b9078 !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+.sg-gps-badge.off,
+.sg-tab-count {
+  background: #e6e0d2 !important;
+  color: #111827 !important;
+  border: 1px solid #9ca3af !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+
+/* Red Error Banners & Inline Errors (>= 7:1) */
+.sg-sos-error-banner,
+.error-inline {
+  background: #fef2f2 !important;
+  border: 1.5px solid #dc2626 !important;
+  color: #7f1d1d !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+}
+
+/* Notification Bell & Panel */
+.notif-bell-btn.has-unread {
+  background: #fee2e2 !important;
+  border: 1.5px solid #dc2626 !important;
+  color: #7f1d1d !important;
+  font-weight: 700 !important;
+}
+.notif-unread-badge {
+  background: #b91c1c !important;
+  color: #ffffff !important;
+  font-size: 0.8rem !important;
+  font-weight: 700 !important;
+}
+.notif-panel-header strong,
+.notif-item-title {
+  color: #111827 !important;
+  font-size: 0.95rem !important;
+  font-weight: 700 !important;
+}
+.notif-item-msg {
+  color: #1f2937 !important;
+  font-size: 0.9rem !important;
+  font-weight: 400 !important;
+}
+.notif-open-hint {
+  color: #143629 !important;
+}
+
+/* Admin & Security Table Headers & Cells */
+.incident-table th,
+.sg-sec-table th,
+body.orgadmin-theme .incident-table th,
+body.security-theme .sg-sec-table th {
+  background: #ece6d8 !important;
+  color: #111827 !important;
+  border-bottom: 1.5px solid #b8af9e !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+.incident-table td,
+.sg-sec-table td,
+body.orgadmin-theme .incident-table td,
+body.security-theme .sg-sec-table td {
+  color: #111827 !important;
+  font-size: 0.95rem !important;
+  font-weight: 500 !important;
+  border-bottom: 1px solid #d5cebe !important;
+}
+.sg-td-desc,
+.sg-td-mono,
+.sg-td-zone {
+  color: #1f2937 !important;
+  font-size: 0.9rem !important;
+}
+
+/* Navigation & Sub-Nav Tabs */
+.nav-tab-btn,
+.sg-subnav-btn,
+body.student-theme .nav-tab-btn,
+body.security-theme .nav-tab-btn,
+body.orgadmin-theme .nav-tab-btn {
+  color: #1f2937 !important;
+  font-size: 0.9375rem !important;
+  font-weight: 600 !important;
+}
+.nav-tab-btn.active,
+.sg-subnav-btn.active,
+body.student-theme .nav-tab-btn.active,
+body.security-theme .nav-tab-btn.active,
+body.orgadmin-theme .nav-tab-btn.active {
+  color: #143629 !important;
+  font-weight: 700 !important;
+}
+
+/* Dark Forest Hero Banner (White Text >= 9:1) */
+body .org-identity-bar,
+body.student-theme .org-identity-bar,
+body.security-theme .org-identity-bar,
+body.orgadmin-theme .org-identity-bar {
+  background: linear-gradient(125deg, #16372b 0%, #233d31 64%, #3f382d 100%) !important;
+  color: #ffffff !important;
+}
+body .org-identity-bar .sg-org-meta,
+body .org-identity-bar .badge-category,
+body .org-identity-bar .badge-status,
+.sg-hero-stat-pill {
+  color: #ffffff !important;
+  background: rgba(17, 24, 39, 0.52) !important;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  font-size: 0.875rem !important;
+  font-weight: 700 !important;
+}
+.sg-banner-btn {
+  background: #f7f4ec !important;
+  color: #111827 !important;
+  border: 1.5px solid #ffffff !important;
+}
+
+/* Empty States & Toasts */
+.sg-empty-title,
+.toast-item {
+  color: #111827 !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+}
+.sg-sos-notes,
+.sg-detected-loc,
+.sg-esc-row {
+  color: #111827 !important;
+  font-size: 0.9375rem !important;
+}
+.anon-toggle-card strong {
+  color: #111827 !important;
+  font-size: 0.95rem !important;
+  font-weight: 700 !important;
+}
+.anon-toggle-card small {
+  color: #374151 !important;
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
 }

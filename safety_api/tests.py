@@ -1175,12 +1175,180 @@ class MultiOrganisationSmartGuardTests(TestCase):
             'Student Login',
             'Security Login',
             'Admin Login',
-            'style.css?v=20261206sand',
-            'app.js?v=20261206sand',
+            'style.css?v=20261206contrast',
+            'app.js?v=20261206sosfix',
         ):
             self.assertIn(expected, home_html)
         for removed in ('sos-type-pill', 'Silent SOS', 'portal-feature-list', 'Protect Every Campus'):
             self.assertNotIn(removed, home_html)
+        self.assertIn('Ask your admin to set the campus emergency number in Org Profile.', home_html)
+
+    def test_guided_sos_payload_railway_csrf_missing_category_and_unapproved_student(self):
+        from django.test import Client
+
+        # 1. Reproduce Railway CSRF Origin failure when DEBUG=False and CSRF_TRUSTED_ORIGINS is empty
+        with override_settings(
+            DEBUG=False,
+            ALLOWED_HOSTS=['example-railway.up.railway.app', 'testserver'],
+            CSRF_TRUSTED_ORIGINS=[],
+            SESSION_COOKIE_SECURE=True,
+            CSRF_COOKIE_SECURE=True,
+        ):
+            csrf_client = Client(enforce_csrf_checks=True, HTTP_X_FORWARDED_PROTO='https')
+            csrf_client.get(reverse('auth-me'), HTTP_HOST='example-railway.up.railway.app')
+            pre_csrf = csrf_client.cookies['csrftoken'].value
+            login_res = csrf_client.post(
+                reverse('auth-login'),
+                {'username': self.stu_a.username, 'password': 'SafePassword123', 'portal': 'student'},
+                content_type='application/json',
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=pre_csrf,
+            )
+            self.assertEqual(login_res.status_code, 200)
+            post_csrf = csrf_client.cookies['csrftoken'].value
+            blocked_sos = csrf_client.post(
+                reverse('sos-trigger'),
+                {'latitude': '10.9362', 'longitude': '76.7441', 'category': 'MEDICAL', 'notes': 'Need help'},
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=post_csrf,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(blocked_sos.status_code, 403)
+
+        # 2. With CSRF origin trusted (as auto-added via RAILWAY_PUBLIC_DOMAIN), exact guided FormData succeeds (201)
+        with override_settings(
+            DEBUG=False,
+            ALLOWED_HOSTS=['example-railway.up.railway.app', 'testserver'],
+            CSRF_TRUSTED_ORIGINS=['https://example-railway.up.railway.app'],
+            SESSION_COOKIE_SECURE=True,
+            CSRF_COOKIE_SECURE=True,
+        ):
+            ok_client = Client(enforce_csrf_checks=True, HTTP_X_FORWARDED_PROTO='https')
+            ok_client.get(reverse('auth-me'), HTTP_HOST='example-railway.up.railway.app')
+            login_ok = ok_client.post(
+                reverse('auth-login'),
+                {'username': self.stu_a.username, 'password': 'SafePassword123', 'portal': 'student'},
+                content_type='application/json',
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=ok_client.cookies['csrftoken'].value,
+            )
+            self.assertEqual(login_ok.status_code, 200)
+            csrf_tok = ok_client.cookies['csrftoken'].value
+
+            # Full payload with photo & long profile phone/name safely handled
+            buf = io.BytesIO()
+            Image.new('RGB', (24, 24), color=(220, 38, 38)).save(buf, format='PNG')
+            buf.seek(0)
+            photo = SimpleUploadedFile('sos_cam.png', buf.read(), content_type='image/png')
+            res_full = ok_client.post(
+                reverse('sos-trigger'),
+                {
+                    'latitude': '10.9362',
+                    'longitude': '76.7441',
+                    'category': 'MEDICAL',
+                    'user_name': 'A' * 120,
+                    'user_phone': '+91 98765 43210 ext 99999',
+                    'notes': 'Student fainted in corridor',
+                    'description': 'Student fainted in corridor',
+                    'image_evidence': photo,
+                },
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=csrf_tok,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(res_full.status_code, 201)
+            self.assertEqual(res_full.json()['category'], 'MEDICAL')
+            self.assertIsNotNone(res_full.json()['image_evidence'])
+
+            # Send without a photo
+            res_no_photo = ok_client.post(
+                reverse('sos-trigger'),
+                {
+                    'latitude': '10.9362',
+                    'longitude': '76.7441',
+                    'category': 'FIRE',
+                    'user_name': 'Priya S',
+                    'user_phone': '',
+                    'notes': 'Smoke in lab',
+                    'description': 'Smoke in lab',
+                },
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=csrf_tok,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(res_no_photo.status_code, 201)
+            self.assertEqual(res_no_photo.json()['category'], 'FIRE')
+            self.assertIsNone(res_no_photo.json()['image_evidence'])
+
+            # Send with GPS denied (no coordinates)
+            res_no_gps = ok_client.post(
+                reverse('sos-trigger'),
+                {
+                    'category': 'ACCIDENT',
+                    'user_name': 'Priya S',
+                    'user_phone': '',
+                    'notes': 'Fell on stairs',
+                    'description': 'Fell on stairs',
+                },
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=csrf_tok,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(res_no_gps.status_code, 201)
+            self.assertIsNone(res_no_gps.json()['latitude'])
+            self.assertIsNone(res_no_gps.json()['longitude'])
+
+            # Missing category defaults safely to OTHER; invalid category fails with 400
+            res_missing_cat = ok_client.post(
+                reverse('sos-trigger'),
+                {
+                    'latitude': '10.9362',
+                    'longitude': '76.7441',
+                    'notes': 'Need help urgently',
+                    'description': 'Need help urgently',
+                },
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=csrf_tok,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(res_missing_cat.status_code, 201)
+            self.assertEqual(res_missing_cat.json()['category'], 'OTHER')
+
+            res_bad_cat = ok_client.post(
+                reverse('sos-trigger'),
+                {
+                    'latitude': '10.9362',
+                    'longitude': '76.7441',
+                    'category': 'INVALID_CAT',
+                    'notes': 'Need help',
+                },
+                HTTP_HOST='example-railway.up.railway.app',
+                HTTP_ORIGIN='https://example-railway.up.railway.app',
+                HTTP_X_CSRFTOKEN=csrf_tok,
+                HTTP_X_ORGANISATION_ID=str(self.org_a.id),
+            )
+            self.assertEqual(res_bad_cat.status_code, 400)
+            self.assertIn('category', res_bad_cat.json())
+
+        # 3. Unapproved (PENDING) student gets 403 Forbidden
+        pend_user = User.objects.create_user(username='pending_guided_stu', password='Password123!')
+        OrganisationMembership.objects.create(user=pend_user, organisation=self.org_a, role='STUDENT', status='PENDING')
+        pend_client = APIClient()
+        pend_client.force_authenticate(user=pend_user)
+        pend_res = pend_client.post(
+            reverse('sos-trigger'),
+            {'latitude': 10.9362, 'longitude': 76.7441, 'category': 'MEDICAL', 'notes': 'Need help'},
+            format='multipart',
+        )
+        self.assertEqual(pend_res.status_code, 403)
+
 
 
 

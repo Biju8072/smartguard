@@ -558,7 +558,7 @@ class SOSAlertCreateView(APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
-        data = request.data.copy()
+        data = {k: request.data.get(k) for k in request.data.keys()}
         raw_lat = data.get('latitude')
         raw_lng = data.get('longitude')
         has_lat = raw_lat is not None and str(raw_lat).strip() != ''
@@ -586,7 +586,10 @@ class SOSAlertCreateView(APIView):
         if raw_cat:
             cat_map = {k.lower(): k for k, _ in SOSAlert.CATEGORY_CHOICES}
             cat_map.update({lbl.lower(): k for k, lbl in SOSAlert.CATEGORY_CHOICES})
-            data['category'] = cat_map.get(raw_cat.lower(), 'OTHER')
+            if raw_cat.lower() in cat_map:
+                data['category'] = cat_map[raw_cat.lower()]
+            else:
+                return Response({'category': ['Please choose what happened (valid emergency category required).']}, status=status.HTTP_400_BAD_REQUEST)
         else:
             data['category'] = 'OTHER'
 
@@ -594,10 +597,15 @@ class SOSAlertCreateView(APIView):
             data['notes'] = data.get('description')
 
         if not data.get('user_name'):
-            data['user_name'] = request.user.get_full_name() or request.user.username
+            data['user_name'] = (request.user.get_full_name() or request.user.username or '')[:100]
+        else:
+            data['user_name'] = str(data['user_name']).strip()[:100]
+
         if not data.get('user_phone'):
             profile = getattr(request.user, 'profile', None)
-            data['user_phone'] = profile.phone_number if profile else ''
+            data['user_phone'] = (profile.phone_number if profile else '')[:20]
+        else:
+            data['user_phone'] = str(data['user_phone']).strip()[:20]
 
         data['is_active'] = True
         data['status'] = 'ACTIVE'

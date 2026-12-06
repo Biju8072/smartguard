@@ -257,16 +257,19 @@ function updateAuthScreenPortalContext() {
   if (badge) {
     if (portal === 'orgadmin') {
       badge.textContent = 'Organisation Admin Login';
-      badge.style.background = 'rgba(16, 185, 129, 0.18)';
-      badge.style.color = '#6ee7b7';
+      badge.style.background = '#dce6df';
+      badge.style.color = '#143629';
+      badge.style.border = '1px solid #9ab5a3';
     } else if (portal === 'security') {
       badge.textContent = 'Security Login';
-      badge.style.background = 'rgba(239, 68, 68, 0.18)';
-      badge.style.color = '#fca5a5';
+      badge.style.background = '#fee2e2';
+      badge.style.color = '#7f1d1d';
+      badge.style.border = '1px solid #f87171';
     } else {
       badge.textContent = 'Student Login';
-      badge.style.background = 'rgba(59, 130, 246, 0.18)';
-      badge.style.color = '#93c5fd';
+      badge.style.background = '#dbeafe';
+      badge.style.color = '#1e3a8a';
+      badge.style.border = '1px solid #93c5fd';
     }
   }
   if (title) {
@@ -849,7 +852,7 @@ function renderPendingApprovalScreen() {
   const pending = state.auth.pending_memberships || [];
   if (pending.length > 0) {
     pendingBox.innerHTML = pending.map(m => `
-      <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-md); padding: 0.75rem 1rem; font-size: 0.85rem; color: #fde68a; margin-bottom: 0.5rem;">
+      <div style="background: #fef3c7; border: 1px solid #d97706; border-radius: var(--radius-md); padding: 0.75rem 1rem; font-size: 0.9rem; font-weight: 600; color: #78350f; margin-bottom: 0.5rem;">
         <strong>${escapeHtml(m.organisation_name)}</strong> — Requested Role: <span class="badge-category">${escapeHtml(m.role_display)}</span> • Status: <strong>${escapeHtml(m.status_display)}</strong>
       </div>
     `).join('');
@@ -950,7 +953,8 @@ function setGpsNotice(message = '', isError = false) {
     return;
   }
   el.textContent = message;
-  el.style.color = isError ? '#f87171' : '#fbbf24';
+  el.style.color = isError ? '#991b1b' : '#78350f';
+  el.style.fontWeight = '600';
   el.style.display = 'block';
 }
 
@@ -1093,7 +1097,7 @@ function updateLocationDisplay() {
   const nearest = getNearestZone(state.userCoords.lat, state.userCoords.lng);
   if (locEl) {
     const label = nearest ? escapeHtml(nearest.name) : 'Campus GPS Ready';
-    locEl.innerHTML = `<span class="loc-zone">${label}</span> <span style="opacity:0.75;">(${state.userCoords.lat.toFixed(5)}, ${state.userCoords.lng.toFixed(5)})</span>`;
+    locEl.innerHTML = `<span class="loc-zone">${label}</span> <span style="color:#374151; font-weight:600;">(${state.userCoords.lat.toFixed(5)}, ${state.userCoords.lng.toFixed(5)})</span>`;
   }
   const syncEl = document.getElementById('lastGpsSyncLabel');
   if (syncEl) {
@@ -1878,6 +1882,47 @@ window.guidedSosGoBack = function () {
   renderGuidedSosStep();
 };
 
+function formatSosSendErrorMessage(status, parsedBody, rawText) {
+  if (status === 400) {
+    if (parsedBody && typeof parsedBody === 'object') {
+      if (parsedBody.category) {
+        return 'Please choose what happened.';
+      }
+      if (parsedBody.image_evidence) {
+        const msg = Array.isArray(parsedBody.image_evidence) ? parsedBody.image_evidence[0] : parsedBody.image_evidence;
+        return `Photo error: ${msg}`;
+      }
+      if (parsedBody.error) {
+        return String(parsedBody.error);
+      }
+      const fieldMsgs = Object.entries(parsedBody)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+        .filter(Boolean);
+      if (fieldMsgs.length) {
+        return fieldMsgs.join(' • ');
+      }
+    }
+    return 'Please choose what happened.';
+  }
+  if (status === 401 || status === 403) {
+    return 'Your session has expired or your account is not approved. Please sign in again.';
+  }
+  if (status === 429) {
+    const rateMsg = parsedBody && (parsedBody.error || parsedBody.detail);
+    return rateMsg ? String(rateMsg) : 'Rate limit reached. Please wait a few minutes or call campus security.';
+  }
+  if (status >= 500) {
+    return 'Server problem. Try again, or call campus security.';
+  }
+  if (parsedBody && (parsedBody.error || parsedBody.detail)) {
+    return String(parsedBody.error || parsedBody.detail);
+  }
+  if (rawText && rawText.trim().length < 200) {
+    return rawText.trim();
+  }
+  return 'Not sent. Try again, or call campus security.';
+}
+
 window.submitGuidedSos = async function () {
   const sendBtn = document.getElementById('guidedSosSendBtn');
   const stepErr = document.getElementById('guidedSosSendError');
@@ -1899,8 +1944,8 @@ window.submitGuidedSos = async function () {
       formData.append('longitude', String(state.guidedSos.gpsLng));
     }
     formData.append('category', chosenCat);
-    formData.append('user_name', state.auth.full_name || state.auth.username);
-    formData.append('user_phone', state.auth.phone_number || '');
+    formData.append('user_name', (state.auth.full_name || state.auth.username || '').slice(0, 100));
+    formData.append('user_phone', (state.auth.phone_number || '').slice(0, 20));
     formData.append('notes', details || `${GUIDED_CATEGORY_LABELS[chosenCat] || 'Emergency'} reported`);
     formData.append('description', details || `${GUIDED_CATEGORY_LABELS[chosenCat] || 'Emergency'} reported`);
     if (state.guidedSos.photoFile) {
@@ -1911,14 +1956,17 @@ window.submitGuidedSos = async function () {
       method: 'POST',
       body: formData,
     });
-    const result = await res.json().catch(() => ({}));
+    const rawText = await res.text().catch(() => '');
+    let result = {};
+    try {
+      result = rawText ? JSON.parse(rawText) : {};
+    } catch (parseErr) {
+      result = {};
+    }
 
     if (!res.ok) {
-      const errDetail = result.image_evidence
-        ? `Photo error: ${Array.isArray(result.image_evidence) ? result.image_evidence[0] : result.image_evidence}`
-        : (res.status === 429
-          ? (result.error || 'Too many SOS submissions. Please wait or call campus emergency number.')
-          : 'Not sent. Try again or call campus emergency number.');
+      console.error('SOS send failed:', { status: res.status, statusText: res.statusText, body: result, rawText });
+      const errDetail = formatSosSendErrorMessage(res.status, result, rawText);
       if (stepErr && stepErrText) {
         stepErrText.textContent = errDetail;
         stepErr.style.display = 'block';
@@ -1952,7 +2000,8 @@ window.submitGuidedSos = async function () {
     updateMapSosMarkers();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
-    const msg = 'Not sent. Try again or call campus emergency number.';
+    console.error('SOS network error:', err);
+    const msg = 'No internet connection. Try again or call campus security.';
     if (stepErr && stepErrText) {
       stepErrText.textContent = msg;
       stepErr.style.display = 'block';
@@ -1975,36 +2024,42 @@ function getCampusSecurityPhone() {
 
 function updateCallSecurityButtons() {
   const phone = getCampusSecurityPhone();
-  const pairs = [
+  const targets = [
     { btn: 'callCampusSecurityBtn', lbl: 'callCampusSecurityLabel', unset: 'callCampusSecurityUnset' },
     { btn: 'guidedSosCallBtn', lbl: 'guidedSosCallLabel', unset: 'guidedSosCallUnset' },
+    { btn: 'sosErrorCallLink', lbl: null, unset: 'sosErrorCallUnset' },
+    { btn: 'guidedSosErrorCallBtn', lbl: null, unset: 'guidedSosErrorCallUnset' },
   ];
-  pairs.forEach(p => {
-    const callBtn = document.getElementById(p.btn);
-    const callLabel = document.getElementById(p.lbl);
-    const unsetMsg = document.getElementById(p.unset);
+  targets.forEach(t => {
+    const callBtn = document.getElementById(t.btn);
+    const callLabel = t.lbl ? document.getElementById(t.lbl) : null;
+    const unsetMsg = document.getElementById(t.unset);
     if (callBtn) {
+      callBtn.style.display = 'inline-flex';
       if (phone) {
         callBtn.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
-        callBtn.style.display = 'inline-flex';
-        if (callLabel) callLabel.textContent = `Call Campus Security (${phone})`;
+        callBtn.removeAttribute('aria-disabled');
+        callBtn.tabIndex = 0;
+        callBtn.classList.remove('is-disabled');
+        const labelText = `Call Campus Security (${phone})`;
+        if (callLabel) callLabel.textContent = labelText;
+        else callBtn.textContent = labelText;
         if (unsetMsg) unsetMsg.style.display = 'none';
       } else {
-        callBtn.style.display = 'none';
-        if (unsetMsg) unsetMsg.style.display = 'block';
+        callBtn.removeAttribute('href');
+        callBtn.setAttribute('aria-disabled', 'true');
+        callBtn.tabIndex = -1;
+        callBtn.classList.add('is-disabled');
+        const disabledText = 'Call Campus Security (Not Set)';
+        if (callLabel) callLabel.textContent = disabledText;
+        else callBtn.textContent = disabledText;
+        if (unsetMsg) {
+          unsetMsg.textContent = 'Ask your admin to set the campus emergency number in Org Profile.';
+          unsetMsg.style.display = 'block';
+        }
       }
     }
   });
-  const errCallLink = document.getElementById('sosErrorCallLink');
-  if (errCallLink) {
-    if (phone) {
-      errCallLink.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
-      errCallLink.textContent = `Call Campus Security (${phone})`;
-      errCallLink.style.display = 'inline-flex';
-    } else {
-      errCallLink.style.display = 'none';
-    }
-  }
 }
 
 function showSosFailureBanner(message) {
@@ -3146,18 +3201,18 @@ function renderOrgMembers(members) {
   tbody.innerHTML = filtered.map(m => `
     <tr>
       <td>
-        <div style="font-weight: 700; color: #fff;">${escapeHtml(m.full_name)}</div>
-        <div style="font-size: 0.75rem; color: var(--text-muted);">@${escapeHtml(m.username)} ${m.phone_number ? `• ${escapeHtml(m.phone_number)}` : ''}</div>
+        <div style="font-weight: 700; color: #111827;">${escapeHtml(m.full_name)}</div>
+        <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">@${escapeHtml(m.username)} ${m.phone_number ? `• ${escapeHtml(m.phone_number)}` : ''}</div>
       </td>
       <td><span class="badge-category">${escapeHtml(m.role_display)}</span></td>
       <td><span class="badge-status ${m.status === 'APPROVED' ? 'status-resolved' : 'status-pending'}">${escapeHtml(m.status_display)}</span></td>
       <td style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
         ${m.status === 'PENDING' ? `
-          <button class="table-action-btn" style="background: rgba(16,185,129,0.2); color: #34d399;" onclick="memberAction(${orgId}, ${m.id}, 'APPROVE')">Approve</button>
-          <button class="table-action-btn" style="background: rgba(239,68,68,0.2); color: #f87171;" onclick="memberAction(${orgId}, ${m.id}, 'REJECT')">Reject</button>
+          <button class="table-action-btn" style="background: #dce6df; color: #143629; border: 1px solid #9ab5a3; font-weight: 700;" onclick="memberAction(${orgId}, ${m.id}, 'APPROVE')">Approve</button>
+          <button class="table-action-btn" style="background: #fef2f2; color: #7f1d1d; border: 1px solid #fca5a5; font-weight: 700;" onclick="memberAction(${orgId}, ${m.id}, 'REJECT')">Reject</button>
         ` : ''}
         ${m.status === 'APPROVED' && m.username !== state.auth.username ? `
-          <button class="table-action-btn" style="color: #f87171;" onclick="confirmAction('Remove User', 'Remove ${escapeHtml(m.username)} from this organisation? Active sessions, API tokens, and alerts will stop immediately.', () => memberAction(${orgId}, ${m.id}, 'REMOVE'))">Remove</button>
+          <button class="table-action-btn" style="background: #fef2f2; color: #7f1d1d; border: 1px solid #fca5a5; font-weight: 700;" onclick="confirmAction('Remove User', 'Remove ${escapeHtml(m.username)} from this organisation? Active sessions, API tokens, and alerts will stop immediately.', () => memberAction(${orgId}, ${m.id}, 'REMOVE'))">Remove</button>
         ` : ''}
         ${m.status === 'DEACTIVATED' || m.status === 'REJECTED' ? `
           <button class="table-action-btn" onclick="memberAction(${orgId}, ${m.id}, 'REACTIVATE')">Approve</button>
@@ -3189,10 +3244,10 @@ function renderOrgZonesAndContactsManage() {
     zEl.innerHTML = state.zones.map(z => `
       <div class="stack-item-card">
         <div>
-          <strong style="color: #fff;">${escapeHtml(z.name)}</strong>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(z.code)} • Lighting ${z.lighting_rating}/5</div>
+          <strong style="color: #111827;">${escapeHtml(z.name)}</strong>
+          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(z.code)} • Lighting ${z.lighting_rating}/5</div>
         </div>
-        <button type="button" class="btn-secondary" style="font-size: 0.74rem; padding: 0.35rem 0.6rem; color: #f87171;" onclick="confirmAction('Delete Zone', 'Delete zone ${escapeHtml(z.name)}?', () => deleteOrgZone(${z.id}))">Delete</button>
+        <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 700; padding: 0.4rem 0.75rem; color: #7f1d1d !important; background: #fef2f2 !important; border-color: #fca5a5 !important;" onclick="confirmAction('Delete Zone', 'Delete zone ${escapeHtml(z.name)}?', () => deleteOrgZone(${z.id}))">Delete</button>
       </div>
     `).join('');
   }
@@ -3202,10 +3257,10 @@ function renderOrgZonesAndContactsManage() {
     cEl.innerHTML = state.contacts.map(c => `
       <div class="stack-item-card">
         <div>
-          <strong style="color: #fff;">${escapeHtml(c.name)}</strong>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(c.designation)} • ${escapeHtml(c.phone_number)}</div>
+          <strong style="color: #111827;">${escapeHtml(c.name)}</strong>
+          <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">${escapeHtml(c.designation)} • ${escapeHtml(c.phone_number)}</div>
         </div>
-        <button type="button" class="btn-secondary" style="font-size: 0.74rem; padding: 0.35rem 0.6rem; color: #f87171;" onclick="confirmAction('Delete Contact', 'Delete ${escapeHtml(c.name)}?', () => deleteOrgContact(${c.id}))">Delete</button>
+        <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 700; padding: 0.4rem 0.75rem; color: #7f1d1d !important; background: #fef2f2 !important; border-color: #fca5a5 !important;" onclick="confirmAction('Delete Contact', 'Delete ${escapeHtml(c.name)}?', () => deleteOrgContact(${c.id}))">Delete</button>
       </div>
     `).join('');
   }
@@ -3629,17 +3684,17 @@ function updateMapLocationMarkers() {
       listEl.innerHTML = markers.map(m => `
         <div class="map-marker-row">
           <div>
-            <div style="font-weight: 700; color: #fff;">
+            <div style="font-weight: 700; color: #111827;">
               ${m.marker_type === 'SECURITY' ? '🛡️' : '🔵'} ${escapeHtml(m.label || m.full_name)}
             </div>
-            <div style="font-size: 0.7rem; color: var(--text-muted);">
+            <div style="font-size: 0.875rem; font-weight: 600; color: #374151;">
               ${escapeHtml(m.zone_name || 'Campus')} • ${formatDate(m.updated_at)}
             </div>
           </div>
           <div style="display: flex; gap: 0.3rem;">
-            <button type="button" class="btn-secondary" style="font-size: 0.68rem; padding: 0.25rem 0.45rem;" onclick="focusLocationMarker(${m.latitude}, ${m.longitude})">View</button>
+            <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 600; padding: 0.3rem 0.6rem;" onclick="focusLocationMarker(${m.latitude}, ${m.longitude})">View</button>
             ${(m.is_owner || state.auth.is_security) ? `
-              <button type="button" class="btn-secondary" style="font-size: 0.68rem; padding: 0.25rem 0.45rem; color: #f87171;" onclick="deleteLocationMarker(${m.id})">×</button>
+              <button type="button" class="btn-secondary" style="font-size: 0.875rem; font-weight: 700; padding: 0.3rem 0.55rem; color: #7f1d1d !important;" onclick="deleteLocationMarker(${m.id})">×</button>
             ` : ''}
           </div>
         </div>
@@ -4135,7 +4190,7 @@ function renderSosDetailModal(d) {
   const resps = Array.isArray(d.officer_responses) ? d.officer_responses : [];
   const respsHtml = resps.length
     ? resps.map(r => `<span class="sg-responder-pill ${r.status === 'EN_ROUTE' ? 'en-route' : ''}">${escapeHtml(r.officer_name)} — ${escapeHtml(r.status_display || r.status)}</span>`).join(' ')
-    : '<span style="color:#64748b; font-size:0.82rem;">No officer responses yet</span>';
+    : '<span style="color:#374151; font-size:0.875rem; font-weight:600;">No officer responses yet</span>';
 
   const secActionsHtml = (state.auth.is_security && d.is_active) ? `
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;">
@@ -4150,8 +4205,8 @@ function renderSosDetailModal(d) {
       <div class="sg-notif-student-row">
         ${avatarHtml}
         <div>
-          <div style="font-weight:700; font-size:1rem; color:#0f172a;">${escapeHtml(d.student_name || 'Student')}</div>
-          <div style="font-size:0.8rem; color:#475569;">Profile Photo • ${escapeHtml(d.student_phone || 'No phone listed')}</div>
+          <div style="font-weight:700; font-size:1rem; color:#111827;">${escapeHtml(d.student_name || 'Student')}</div>
+          <div style="font-size:0.875rem; font-weight:600; color:#374151;">Profile Photo • ${escapeHtml(d.student_phone || 'No phone listed')}</div>
         </div>
         <span class="badge-status ${d.is_active ? 'status-pending' : 'status-resolved'}" style="margin-left:auto;">
           ${escapeHtml(getFriendlySosStatusLabel(d))}
@@ -4167,10 +4222,10 @@ function renderSosDetailModal(d) {
       </div>
 
       <div>
-        <div style="font-size:0.8rem; font-weight:700; color:#475569; margin-bottom:0.35rem;">Evidence Photo (Separate from Profile Photo)</div>
+        <div style="font-size:0.875rem; font-weight:700; color:#1f2937; margin-bottom:0.35rem;">Evidence Photo (Separate from Profile Photo)</div>
         ${d.evidence_photo
           ? `<a href="${escapeHtml(d.evidence_photo)}" target="_blank" rel="noopener"><img src="${escapeHtml(d.evidence_photo)}" alt="SOS Evidence Photo" class="sg-sos-photo" style="max-height:240px;"></a>`
-          : '<div style="font-size:0.82rem; color:#64748b;">No emergency evidence photo attached.</div>'}
+          : '<div style="font-size:0.875rem; font-weight:600; color:#374151;">No emergency evidence photo attached.</div>'}
       </div>
 
       ${secActionsHtml}

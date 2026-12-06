@@ -14,7 +14,7 @@
   <meta name="theme-color" content="#1f4b3b">
 
   <link rel="stylesheet" href="{% static 'css/leaflet.css' %}">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261206sand">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261206contrast">
 </head>
 <body>
 
@@ -198,14 +198,14 @@
             <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 0.75rem;">
               <div id="previewOrgLogoWrap" class="org-logo-monogram">SG</div>
               <div>
-                <h2 id="headingJoinLink" style="font-size: 1.2rem; color: #fff; margin: 0;">--</h2>
-                <div id="previewOrgMeta" style="font-size: 0.8rem; color: var(--text-muted);">--</div>
+                <h2 id="headingJoinLink" style="font-size: 1.25rem; color: #111827; margin: 0;">--</h2>
+                <div id="previewOrgMeta" style="font-size: 0.875rem; font-weight: 600; color: #374151;">--</div>
               </div>
             </div>
-            <div style="font-size: 0.84rem; color: var(--text-secondary);">
+            <div style="font-size: 0.9rem; color: #1f2937;">
               <strong>Assigned Role (Locked by Link):</strong>
               <span id="joinLinkRoleBadge" class="badge-category">STUDENT</span>
-              <div style="margin-top: 0.35rem; color: #fde68a;">
+              <div style="margin-top: 0.45rem; color: #78350f; background: #fef3c7; border: 1px solid #d97706; padding: 0.5rem 0.75rem; border-radius: 8px; font-weight: 600;">
                 Submitting creates a <strong>PENDING</strong> joining request. An Organisation Admin must approve your request before dashboard access is enabled.
               </div>
             </div>
@@ -262,7 +262,7 @@
     <section id="view-pending-approval" class="view-section" aria-labelledby="headingPendingApproval">
       <div class="auth-center-card glass-panel" style="max-width: 540px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-          <span class="panel-badge" style="background: rgba(245,158,11,0.18); color: #fde68a;">Pending Admin Approval</span>
+          <span class="panel-badge" style="background: #fef3c7; color: #78350f; border: 1px solid #d97706;">Pending Admin Approval</span>
         </div>
         <h2 id="headingPendingApproval" style="font-size: 1.35rem; margin-bottom: 0.45rem;">Waiting for Organisation Approval</h2>
         <p style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 1rem;">
@@ -426,20 +426,23 @@
               <button type="button" class="btn-primary-action" id="sosRetryBtn" style="width: auto; padding: 0.45rem 0.9rem; font-size: 0.85rem;" onclick="retryFailedSos()">
                 Try Again
               </button>
-              <a id="sosErrorCallLink" href="#" class="sg-btn-outline" style="display: none; text-decoration: none;">
+              <a id="sosErrorCallLink" href="#" class="sg-call-security-btn" style="width: auto; padding: 0.45rem 0.9rem; font-size: 0.85rem;">
                 Call Campus Security
               </a>
+            </div>
+            <div id="sosErrorCallUnset" style="display: none; font-size: 0.875rem; font-weight: 600; color: #7f1d1d; margin-top: 0.45rem;">
+              Ask your admin to set the campus emergency number in Org Profile.
             </div>
           </div>
 
           <!-- Call Campus Security Button (uses org.campus_emergency_phone) -->
           <div style="margin-bottom: 0.9rem;">
-            <a id="callCampusSecurityBtn" href="#" class="sg-call-security-btn" style="display: none;">
+            <a id="callCampusSecurityBtn" href="#" class="sg-call-security-btn">
               <i data-lucide="phone-call" style="width: 16px; height: 16px;"></i>
               <span id="callCampusSecurityLabel">Call Campus Security</span>
             </a>
-            <div id="callCampusSecurityUnset" style="display: none; font-size: 0.8rem; color: var(--text-muted);">
-              Campus security phone number has not been set by your admin yet.
+            <div id="callCampusSecurityUnset" style="display: none; font-size: 0.875rem; font-weight: 600; color: #374151; margin-top: 0.4rem;">
+              Ask your admin to set the campus emergency number in Org Profile.
             </div>
           </div>
 
@@ -613,7 +616,7 @@
           </div>
           <div id="mapPlacementHint" class="map-placement-hint" style="display: none;">
             <span id="mapPlacementHintText">Click anywhere on the OpenStreetMap to place marker</span>
-            <button type="button" onclick="toggleMarkerPlacementMode(null)" style="background:none;border:none;color:#fca5a5;font-weight:700;cursor:pointer;margin-left:0.5rem;">Cancel</button>
+            <button type="button" onclick="toggleMarkerPlacementMode(null)" style="background:#b91c1c;border:1px solid #fecaca;border-radius:6px;padding:0.25rem 0.65rem;color:#ffffff;font-size:0.875rem;font-weight:700;cursor:pointer;margin-left:0.5rem;">Cancel</button>
           </div>
           <div id="campusMap" role="region" aria-label="Campus OpenStreetMap"></div>
         </div>
@@ -1338,7 +1341,7 @@
   <div class="modal-backdrop" id="sosActiveModal" role="dialog" aria-modal="true" aria-labelledby="sosModalTitle">
     <div class="modal-box">
       <div class="modal-header" style="border-color: rgba(239, 68, 68, 0.3);">
-        <h3 class="modal-title" id="sosModalTitle" style="color: #f87171;">🚨 SOS Alert Sent</h3>
+        <h3 class="modal-title" id="sosModalTitle" style="color: #991b1b;">🚨 SOS Alert Sent</h3>
         <button class="modal-close-btn" onclick="closeAllModals()">&times;</button>
       </div>
       <div class="modal-body" id="sosModalDetails"></div>
@@ -1404,12 +1407,12 @@
 
       <!-- Call Campus Security visible on every step -->
       <div class="sg-guided-call-strip">
-        <a id="guidedSosCallBtn" href="#" class="sg-call-security-btn" style="display: none;">
+        <a id="guidedSosCallBtn" href="#" class="sg-call-security-btn">
           <i data-lucide="phone-call" style="width: 16px; height: 16px;"></i>
           <span id="guidedSosCallLabel">Call Campus Security</span>
         </a>
-        <div id="guidedSosCallUnset" class="sg-guided-call-unset" style="display: none;">
-          Campus security emergency number not set by admin yet.
+        <div id="guidedSosCallUnset" class="sg-guided-call-unset" style="display: none; margin-top: 0.4rem;">
+          Ask your admin to set the campus emergency number in Org Profile.
         </div>
       </div>
 
@@ -1493,10 +1496,18 @@
           </p>
 
           <div id="guidedSosSendError" class="sg-sos-error-banner" style="display: none;" role="alert">
-            <div id="guidedSosSendErrorText" style="font-weight: 600; margin-bottom: 0.5rem;">Not sent. Try again or call campus emergency number.</div>
-            <button type="button" class="btn-primary-action" style="width: auto; padding: 0.45rem 0.9rem;" onclick="submitGuidedSos()">
-              Try Again
-            </button>
+            <div id="guidedSosSendErrorText" style="font-weight: 600; margin-bottom: 0.55rem;">Not sent. Try again or call campus security.</div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+              <button type="button" class="btn-primary-action" style="width: auto; padding: 0.45rem 0.9rem;" onclick="submitGuidedSos()">
+                Try Again
+              </button>
+              <a id="guidedSosErrorCallBtn" href="#" class="sg-call-security-btn" style="width: auto; padding: 0.45rem 0.9rem; font-size: 0.85rem;">
+                Call Campus Security
+              </a>
+            </div>
+            <div id="guidedSosErrorCallUnset" style="display: none; font-size: 0.875rem; font-weight: 600; color: #7f1d1d; margin-top: 0.45rem;">
+              Ask your admin to set the campus emergency number in Org Profile.
+            </div>
           </div>
         </div>
       </div>
@@ -1524,7 +1535,7 @@
   <script src="{% static 'js/leaflet.js' %}"></script>
   <script src="{% static 'js/chart.min.js' %}"></script>
   <script src="{% static 'js/lucide.min.js' %}"></script>
-  <script src="{% static 'js/app.js' %}?v=20261206sand"></script>
+  <script src="{% static 'js/app.js' %}?v=20261206sosfix"></script>
 
 </body>
 </html>
