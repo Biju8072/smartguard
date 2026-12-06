@@ -21,7 +21,8 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
 from .models import (
     CampusZone, Incident, SOSAlert, EmergencyContact, UserProfile,
-    Organisation, OrganisationMembership, LiveLocationMarker, SOSOfficerResponse, Notification
+    Organisation, OrganisationMembership, LiveLocationMarker, SOSOfficerResponse, Notification,
+    PushSubscription
 )
 from .serializers import (
     CampusZoneSerializer, IncidentSerializer,
@@ -36,6 +37,7 @@ from .permissions import (
 )
 from .escalation import haversine_meters, notify_initial_sos
 from .notifications import dispatch_sos_status_notifications
+from .push import is_vapid_configured
 from .services import provision_organisation_defaults, seed_platform_demo_data
 from .ml.predictor import classify_incident_text, predict_zone_risk
 
@@ -186,9 +188,16 @@ class AuthLoginView(APIView):
 
 
 class AuthLogoutView(APIView):
-    """Log out the current user session."""
+    """Log out the current user session and clean up Web Push subscriptions."""
     def post(self, request):
         if request.user.is_authenticated:
+            endpoint = ''
+            if isinstance(getattr(request, 'data', None), dict):
+                endpoint = str(request.data.get('endpoint') or '').strip()
+            if endpoint:
+                PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+            else:
+                PushSubscription.objects.filter(user=request.user).delete()
             log_audit(request, 'USER_LOGOUT')
         logout(request)
         return Response(_auth_payload(request, include_token=False), status=status.HTTP_200_OK)
@@ -1454,3 +1463,76 @@ class OrgAdminSOSOverviewView(APIView):
             'alerts': SOSAlertSerializer(alerts, many=True, context={'request': request}).data,
             'officer_activity': SOSOfficerResponseSerializer(officer_activity, many=True).data,
         }, status=status.HTTP_200_OK)
+
+
+class PushVapidPublicKeyView(APIView):
+    """GET: Return VAPID public key configuration for authenticated approved organisation members."""
+    def get(self, request):
+        active_org, _, _, err_resp = _require_org_member(request)
+        if err_resp:
+            return err_resp
+        configured = is_vapid_configured()
+        public_key = (getattr(settings, 'VAPID_PUBLIC_KEY', '') or '').strip() if configured else ''
+        sub_count = PushSubscription.objects.filter(user=request.user, organisation=active_org).count()
+        return Response({
+            'configured': configured,
+            'public_key': public_key,
+            'message': '' if configured else 'Alerts not configured',
+            'subscription_count': sub_count,
+        }, status=status.HTTP_200_OK)
+
+
+class PushSubscribeView(APIView):
+    """POST: Register or update a Web Push subscription for an approved Security Officer or Org Admin."""
+    def post(self, request):
+        active_org, _, _, err_resp = _require_org_member(request)
+        if err_resp:
+            return err_resp
+
+        if not is_security_or_admin(request.user, active_org):
+            return Response({'error': 'Security or Admin authentication required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        endpoint = str(request.data.get('endpoint') or '').strip()
+        if not endpoint or not (endpoint.startswith('https://') or endpoint.startswith('http://')) or len(endpoint) > 1000:
+            return Response({'error': 'A valid push subscription endpoint URL is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        keys = request.data.get('keys')
+        if not isinstance(keys, dict):
+            return Response({'error': 'Subscription keys (p256dh and auth) are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        p256dh = str(keys.get('p256dh') or '').strip()
+        auth = str(keys.get('auth') or '').strip()
+        if not p256dh or not auth:
+            return Response({'error': 'Both p256dh and auth keys are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user_agent = str(request.data.get('user_agent') or request.META.get('HTTP_USER_AGENT') or '')[:512]
+        sub, created = PushSubscription.objects.update_or_create(
+            endpoint=endpoint,
+            defaults={
+                'user': request.user,
+                'organisation': active_org,
+                'keys': {'p256dh': p256dh, 'auth': auth},
+                'user_agent': user_agent,
+            },
+        )
+        return Response({
+            'subscribed': True,
+            'id': sub.id,
+            'endpoint': sub.endpoint,
+            'organisation_id': active_org.id,
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class PushUnsubscribeView(APIView):
+    """POST: Remove the caller's Web Push subscription within their active organisation."""
+    def post(self, request):
+        active_org, _, _, err_resp = _require_org_member(request)
+        if err_resp:
+            return err_resp
+
+        endpoint = str(request.data.get('endpoint') or '').strip() if isinstance(getattr(request, 'data', None), dict) else ''
+        qs = PushSubscription.objects.filter(user=request.user, organisation=active_org)
+        if endpoint:
+            qs = qs.filter(endpoint=endpoint)
+        deleted_count, _ = qs.delete()
+        return Response({'unsubscribed': deleted_count}, status=status.HTTP_200_OK)

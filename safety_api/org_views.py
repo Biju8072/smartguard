@@ -18,6 +18,7 @@ from .models import (
     Organisation,
     OrganisationInvitation,
     OrganisationMembership,
+    PushSubscription,
     UserProfile,
 )
 from .permissions import (
@@ -850,6 +851,7 @@ class OrganisationMemberActionView(APIView):
             member.reviewed_at = timezone.now()
             member.reviewed_by = request.user
             member.save()
+            PushSubscription.objects.filter(user_id=member.user_id, organisation=org).delete()
             if not OrganisationMembership.objects.filter(user_id=member.user_id, status='APPROVED').exists():
                 _revoke_user_sessions_and_tokens(member.user_id)
         elif action == 'DEACTIVATE':
@@ -859,6 +861,7 @@ class OrganisationMemberActionView(APIView):
             member.reviewed_at = timezone.now()
             member.reviewed_by = request.user
             member.save()
+            PushSubscription.objects.filter(user_id=member.user_id, organisation=org).delete()
             _revoke_user_sessions_and_tokens(member.user_id)
         elif action == 'REACTIVATE':
             member.status = 'APPROVED'
@@ -873,12 +876,15 @@ class OrganisationMemberActionView(APIView):
             member.reviewed_at = timezone.now()
             member.reviewed_by = request.user
             member.save()
+            if new_role not in ('SECURITY', 'ORG_ADMIN'):
+                PushSubscription.objects.filter(user_id=member.user_id, organisation=org).delete()
         elif action == 'REMOVE':
             if member.user_id == request.user.id:
                 return Response({'error': 'You cannot remove yourself.'}, status=status.HTTP_400_BAD_REQUEST)
             target_uid = member.user_id
             target_username = member.user.username
             member.delete()
+            PushSubscription.objects.filter(user_id=target_uid, organisation=org).delete()
             profile = UserProfile.objects.filter(user_id=target_uid, organisation=org).first()
             if profile:
                 fallback = OrganisationMembership.objects.filter(user_id=target_uid, status='APPROVED').first()

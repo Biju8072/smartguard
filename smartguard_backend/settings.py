@@ -249,6 +249,11 @@ SOS_REALERT_INTERVAL_SECONDS = int(os.environ.get('SOS_REALERT_INTERVAL_SECONDS'
 SOS_MAX_REALERTS = int(os.environ.get('SOS_MAX_REALERTS', '3'))
 SOS_RATE_LIMIT_MAX = int(os.environ.get('SOS_RATE_LIMIT_MAX', '5'))
 
+# Web Push (VAPID) credentials from environment variables only
+VAPID_PUBLIC_KEY = os.environ.get('VAPID_PUBLIC_KEY', '').strip()
+VAPID_PRIVATE_KEY = os.environ.get('VAPID_PRIVATE_KEY', '').strip()
+VAPID_CLAIM_EMAIL = os.environ.get('VAPID_CLAIM_EMAIL', '').strip()
+
 # Server error logging: stream ERROR+ and full tracebacks to stderr in all environments (including DEBUG=False)
 LOGGING = {
     'version': 1,
