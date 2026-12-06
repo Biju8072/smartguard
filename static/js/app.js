@@ -72,6 +72,19 @@ const state = {
   lastGpsSyncTimeLabel: '',
   hasFreshBrowserGps: false,
   sosPromptInProgress: false,
+  guidedSos: {
+    step: 1,
+    category: '',
+    categoryLabel: '',
+    details: '',
+    photoFile: null,
+    photoDataUrl: '',
+    gpsStatus: 'idle',
+    gpsLat: null,
+    gpsLng: null,
+    gpsZoneName: '',
+    gpsMessage: '',
+  },
   studentMap: null,
   studentYouMarker: null,
   studentMiniZonesLayer: null,
@@ -387,6 +400,8 @@ async function fetchAllOrganisations() {
 
 function applyAuthUi() {
   const navTabs = document.getElementById('mainNavTabs');
+  const studentTab = document.getElementById('navTabStudent');
+  const mapTab = document.getElementById('navTabMap');
   const cmdTab = document.getElementById('navTabCommand');
   const orgAdminTab = document.getElementById('navTabOrgAdmin');
   const sosBadge = document.getElementById('sosActiveBadge');
@@ -396,10 +411,16 @@ function applyAuthUi() {
   const subtitle = document.getElementById('headerOrgSubtitle');
 
   const hasOrg = Boolean(state.auth.authenticated && state.auth.organisation);
+  const isAdmin = Boolean(state.auth.is_org_admin || state.auth.is_super_admin);
+  const isOfficer = Boolean(state.auth.role === 'SECURITY');
+  const isStudent = Boolean(hasOrg && !isAdmin && !isOfficer);
 
-  if (navTabs) navTabs.style.display = hasOrg ? 'flex' : 'none';
-  if (cmdTab) cmdTab.style.display = (hasOrg && state.auth.is_security) ? 'inline-flex' : 'none';
-  if (orgAdminTab) orgAdminTab.style.display = (hasOrg && (state.auth.is_org_admin || state.auth.is_super_admin)) ? 'inline-flex' : 'none';
+  // Show only role-appropriate navigation tabs (on mobile, hide redundant tab strip for single-view students)
+  if (studentTab) studentTab.style.display = isStudent ? 'inline-flex' : 'none';
+  if (mapTab) mapTab.style.display = (hasOrg && (isOfficer || isAdmin)) ? 'inline-flex' : 'none';
+  if (cmdTab) cmdTab.style.display = (hasOrg && (isOfficer || isAdmin)) ? 'inline-flex' : 'none';
+  if (orgAdminTab) orgAdminTab.style.display = (hasOrg && isAdmin) ? 'inline-flex' : 'none';
+  if (navTabs) navTabs.style.display = (hasOrg && (isOfficer || isAdmin)) ? 'flex' : 'none';
   if (sosBadge) sosBadge.style.display = (hasOrg && state.auth.is_security) ? 'inline-flex' : 'none';
   const secMarkerBtn = document.getElementById('btnPlaceSecurityMarker');
   if (secMarkerBtn) secMarkerBtn.style.display = (hasOrg && state.auth.is_security) ? 'inline-block' : 'none';
@@ -418,8 +439,6 @@ function applyAuthUi() {
   const canManageOrgs = Boolean(state.auth.is_org_admin || state.auth.is_super_admin);
   if (createBtn) createBtn.style.display = (state.auth.authenticated && canManageOrgs) ? 'inline-flex' : 'none';
 
-  const devBar = document.getElementById('devQuickTestBar');
-  if (devBar) devBar.style.display = state.auth.dev_mode ? 'flex' : 'none';
   const simGpsBtn = document.getElementById('devSimGpsMoveBtn');
   if (simGpsBtn) simGpsBtn.style.display = state.auth.dev_mode ? 'inline-block' : 'none';
 
@@ -427,6 +446,18 @@ function applyAuthUi() {
     authLabel.textContent = state.auth.authenticated
       ? `${state.auth.username} • Sign Out`
       : 'Sign In';
+  }
+  const rolePill = document.getElementById('headerRolePill');
+  if (rolePill) {
+    if (state.auth.authenticated && state.auth.role) {
+      const shortRole = (state.auth.is_org_admin || state.auth.is_super_admin)
+        ? 'ADMIN'
+        : (state.auth.is_security ? 'SECURITY' : state.auth.role);
+      rolePill.textContent = shortRole;
+      rolePill.style.display = 'inline-flex';
+    } else {
+      rolePill.style.display = 'none';
+    }
   }
 
   if (subtitle) {
@@ -469,7 +500,7 @@ function renderProfileAvatarHtml(photoUrl, name, sizePx = 38) {
   if (photoUrl) {
     return `<img src="${escapeHtml(photoUrl)}" alt="Profile photo of ${escapeHtml(name || 'User')}" style="width:${sizePx}px;height:${sizePx}px;border-radius:999px;object-fit:cover;border:1px solid #cbd5e1;flex-shrink:0;">`;
   }
-  return `<span aria-hidden="true" style="width:${sizePx}px;height:${sizePx}px;border-radius:999px;background:#1a73e8;color:#ffffff;font-size:${Math.round(sizePx * 0.36)}px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${escapeHtml(initials)}</span>`;
+  return `<span aria-hidden="true" style="width:${sizePx}px;height:${sizePx}px;border-radius:999px;background:#1f4b3b;color:#ffffff;font-size:${Math.round(sizePx * 0.36)}px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${escapeHtml(initials)}</span>`;
 }
 
 function renderOrgIdentityBanners() {
@@ -493,14 +524,19 @@ function renderOrgIdentityBanners() {
     const profileControlsHtml = !isAdminCard ? `
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
         ${renderProfileAvatarHtml(state.auth.profile_photo, state.auth.full_name || state.auth.username, 36)}
-        <button type="button" class="sg-btn-outline" style="font-size:0.78rem; padding:0.35rem 0.65rem;" onclick="triggerProfilePhotoUpload()">
+        <button type="button" class="sg-btn-outline sg-banner-btn" style="font-size:0.78rem; padding:0.35rem 0.65rem;" onclick="triggerProfilePhotoUpload()">
           ${state.auth.profile_photo ? 'Change Profile Photo' : 'Upload Profile Photo'}
         </button>
         ${state.auth.profile_photo ? `
-          <button type="button" class="sg-btn-outline" style="font-size:0.76rem; padding:0.35rem 0.55rem; color:#dc2626;" onclick="removeMyProfilePhoto()">Remove</button>
+          <button type="button" class="sg-btn-outline sg-banner-btn" style="font-size:0.76rem; padding:0.35rem 0.55rem;" onclick="removeMyProfilePhoto()">Remove</button>
         ` : ''}
       </div>
-    ` : `<span class="panel-badge">${org.member_count || 0} Members • ${org.pending_requests_count || 0} Pending</span>`;
+    ` : `
+      <div class="sg-hero-stats">
+        <span class="sg-hero-stat-pill"><i class="sg-stat-dot green"></i>${org.member_count || 0} MEMBERS</span>
+        <span class="sg-hero-stat-pill"><i class="sg-stat-dot ${Number(org.pending_requests_count || 0) > 0 ? 'amber' : 'muted'}"></i>${org.pending_requests_count || 0} PENDING</span>
+      </div>
+    `;
 
     return `
       <div style="display: flex; align-items: center; gap: 0.9rem;">
@@ -1243,6 +1279,7 @@ async function fetchActiveSos() {
 
     renderActiveSosStream();
     renderOrgAdminUnackBanner();
+    updateOrgAdminSummary();
     updateMapSosMarkers();
     return data;
   } catch (e) {
@@ -1372,20 +1409,12 @@ function initEventListeners() {
   if (createOrgForm) createOrgForm.addEventListener('submit', handleCreateOrgSubmit);
 
   const sosBtn = document.getElementById('giantSosBtn');
-  if (sosBtn) sosBtn.addEventListener('click', handleSosTrigger);
+  if (sosBtn) sosBtn.addEventListener('click', openGuidedSosFlow);
 
-  document.querySelectorAll('.sos-type-pill').forEach(pill => {
-    pill.addEventListener('click', () => {
-      document.querySelectorAll('.sos-type-pill').forEach(p => p.classList.remove('active'));
-      pill.classList.add('active');
-      const hintEl = document.getElementById('sosModeHint');
-      if (hintEl) {
-        hintEl.textContent = pill.dataset.type === 'SILENT'
-          ? 'Sends an alert quietly without sound on your phone.'
-          : 'Sends an alert to campus security with sound.';
-      }
-    });
-  });
+  const guidedPhotoInput = document.getElementById('guidedSosPhotoInput');
+  if (guidedPhotoInput) {
+    guidedPhotoInput.addEventListener('change', handleGuidedSosPhotoSelected);
+  }
 
   const descInput = document.getElementById('incidentDescription');
   const titleInput = document.getElementById('incidentTitle');
@@ -1467,17 +1496,6 @@ function initEventListeners() {
   const editOrgForm = document.getElementById('editOrgProfileForm');
   if (editOrgForm) editOrgForm.addEventListener('submit', handleUpdateOrgProfile);
 
-  const sosAttachBtn = document.getElementById('sosAttachPhotoBtn');
-  const sosPhotoInput = document.getElementById('sosPhotoInput');
-  const sosRemovePhotoBtn = document.getElementById('sosRemovePhotoBtn');
-  if (sosAttachBtn && sosPhotoInput) {
-    sosAttachBtn.addEventListener('click', () => sosPhotoInput.click());
-    sosPhotoInput.addEventListener('change', handleSosPhotoSelected);
-  }
-  if (sosRemovePhotoBtn) {
-    sosRemovePhotoBtn.addEventListener('click', clearSosPhotoSelection);
-  }
-
   const profilePhotoInput = document.getElementById('myProfilePhotoInput');
   if (profilePhotoInput) {
     profilePhotoInput.addEventListener('change', handleMyProfilePhotoSelected);
@@ -1542,197 +1560,412 @@ function applyTableSearchFilter() {
 }
 
 // ----------------------------------------------------
-// SOS Trigger & Acknowledgement Tracker
+// Guided 4-Step Student SOS Flow & Status Screen
 // ----------------------------------------------------
-function handleSosPhotoSelected() {
-  const input = document.getElementById('sosPhotoInput');
-  const previewRow = document.getElementById('sosPhotoPreviewRow');
-  const thumb = document.getElementById('sosPhotoThumb');
-  const nameEl = document.getElementById('sosPhotoName');
-  if (!input || !previewRow) return;
+const GUIDED_CATEGORY_LABELS = {
+  MEDICAL: 'Medical emergency',
+  HARASSMENT: 'Threat or harassment',
+  FIRE: 'Fire',
+  ACCIDENT: 'Accident',
+  OTHER: 'Other',
+};
 
-  if (input.files && input.files[0]) {
-    const file = input.files[0];
-    if (nameEl) nameEl.textContent = file.name;
-    previewRow.style.display = 'flex';
-    if (thumb && file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (e) => { thumb.src = e.target.result; };
-      reader.readAsDataURL(file);
+window.openGuidedSosFlow = function () {
+  if (!state.auth.authenticated || !state.auth.organisation) {
+    showToast('Please sign in to your organisation first.', 'danger');
+    switchView('landing');
+    return;
+  }
+
+  state.guidedSos = {
+    step: 1,
+    category: '',
+    categoryLabel: '',
+    details: '',
+    photoFile: null,
+    photoDataUrl: '',
+    gpsStatus: 'idle',
+    gpsLat: null,
+    gpsLng: null,
+    gpsZoneName: '',
+    gpsMessage: '',
+  };
+
+  document.querySelectorAll('.sg-quickpick-btn').forEach(b => b.classList.remove('active'));
+  const detailsInput = document.getElementById('guidedSosDetailsInput');
+  if (detailsInput) detailsInput.value = '';
+  const photoInput = document.getElementById('guidedSosPhotoInput');
+  if (photoInput) photoInput.value = '';
+  const photoBox = document.getElementById('guidedSosPhotoPreviewBox');
+  if (photoBox) photoBox.style.display = 'none';
+  const photoThumb = document.getElementById('guidedSosPhotoThumb');
+  if (photoThumb) photoThumb.src = '';
+
+  ['guidedSosStep1Error', 'guidedSosPhotoError', 'guidedSosSendError'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+
+  const overlay = document.getElementById('guidedSosOverlay');
+  if (overlay) overlay.style.display = 'flex';
+  renderGuidedSosStep();
+};
+
+window.cancelGuidedSosFlow = function () {
+  const overlay = document.getElementById('guidedSosOverlay');
+  if (overlay) overlay.style.display = 'none';
+};
+
+window.selectGuidedSosCategory = function (catKey, btnEl) {
+  document.querySelectorAll('.sg-quickpick-btn').forEach(b => b.classList.remove('active'));
+  if (btnEl) btnEl.classList.add('active');
+  state.guidedSos.category = catKey;
+  state.guidedSos.categoryLabel = GUIDED_CATEGORY_LABELS[catKey] || 'Other';
+  const errEl = document.getElementById('guidedSosStep1Error');
+  if (errEl) errEl.style.display = 'none';
+};
+
+window.handleGuidedSosDetailsInput = function () {
+  const detailsInput = document.getElementById('guidedSosDetailsInput');
+  state.guidedSos.details = detailsInput ? detailsInput.value : '';
+  const errEl = document.getElementById('guidedSosStep1Error');
+  if (errEl) errEl.style.display = 'none';
+};
+
+window.triggerGuidedSosPhotoPick = function () {
+  const input = document.getElementById('guidedSosPhotoInput');
+  if (input) input.click();
+};
+
+function handleGuidedSosPhotoSelected(e) {
+  const input = e && e.target ? e.target : document.getElementById('guidedSosPhotoInput');
+  const errEl = document.getElementById('guidedSosPhotoError');
+  if (errEl) errEl.style.display = 'none';
+  if (!input || !input.files || !input.files[0]) return;
+
+  const file = input.files[0];
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  if (!allowedTypes.includes(file.type)) {
+    if (errEl) {
+      errEl.textContent = 'Unsupported image format. Please choose JPG, PNG, WebP, or GIF.';
+      errEl.style.display = 'block';
     }
+    input.value = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    if (errEl) {
+      errEl.textContent = 'Photo must be 5 MB or smaller.';
+      errEl.style.display = 'block';
+    }
+    input.value = '';
+    return;
+  }
+
+  state.guidedSos.photoFile = file;
+  const nameEl = document.getElementById('guidedSosPhotoName');
+  const box = document.getElementById('guidedSosPhotoPreviewBox');
+  const thumb = document.getElementById('guidedSosPhotoThumb');
+  if (nameEl) nameEl.textContent = file.name;
+  if (box) box.style.display = 'flex';
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    state.guidedSos.photoDataUrl = ev.target.result || '';
+    if (thumb) thumb.src = state.guidedSos.photoDataUrl;
+    if (state.guidedSos.step === 4) renderGuidedSosStep();
+  };
+  reader.readAsDataURL(file);
+  renderGuidedSosStep();
+}
+
+window.clearGuidedSosPhoto = function () {
+  state.guidedSos.photoFile = null;
+  state.guidedSos.photoDataUrl = '';
+  const input = document.getElementById('guidedSosPhotoInput');
+  const box = document.getElementById('guidedSosPhotoPreviewBox');
+  const thumb = document.getElementById('guidedSosPhotoThumb');
+  const errEl = document.getElementById('guidedSosPhotoError');
+  if (input) input.value = '';
+  if (box) box.style.display = 'none';
+  if (thumb) thumb.src = '';
+  if (errEl) errEl.style.display = 'none';
+  renderGuidedSosStep();
+};
+
+window.requestGuidedSosLocation = function () {
+  state.guidedSos.gpsStatus = 'loading';
+  state.guidedSos.gpsLat = null;
+  state.guidedSos.gpsLng = null;
+  state.guidedSos.gpsZoneName = '';
+  state.guidedSos.gpsMessage = 'Checking your device GPS...';
+  renderGuidedSosLocationBox();
+
+  if (!('geolocation' in navigator)) {
+    state.guidedSos.gpsStatus = 'unavailable';
+    state.guidedSos.gpsMessage = 'Location is unavailable in this browser. You can still continue and send SOS, but officers will not see your live location.';
+    renderGuidedSosLocationBox();
+    return;
+  }
+
+  let settled = false;
+  const guardTimer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    state.guidedSos.gpsStatus = 'unavailable';
+    state.guidedSos.gpsMessage = 'Location lookup timed out. Try again or continue — if you continue without location, officers will not see your live location.';
+    renderGuidedSosLocationBox();
+  }, 6500);
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      state.userCoords = { lat, lng };
+      state.hasFreshBrowserGps = true;
+      updateLocationDisplay();
+
+      const nearestZone = getNearestZone(lat, lng);
+      state.guidedSos.gpsStatus = 'found';
+      state.guidedSos.gpsLat = lat;
+      state.guidedSos.gpsLng = lng;
+      state.guidedSos.gpsZoneName = nearestZone ? nearestZone.name : 'Campus Grounds';
+      state.guidedSos.gpsMessage = `${state.guidedSos.gpsZoneName} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+      renderGuidedSosLocationBox();
+    },
+    (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      const denied = Boolean(err && err.code === 1);
+      state.guidedSos.gpsStatus = denied ? 'denied' : 'unavailable';
+      state.guidedSos.gpsLat = null;
+      state.guidedSos.gpsLng = null;
+      state.guidedSos.gpsMessage = denied
+        ? 'Location permission was denied. You can still continue and send SOS, but officers will not see your live location.'
+        : 'Location is currently unavailable. Try again or continue — if you continue without location, officers will not see your live location.';
+      renderGuidedSosLocationBox();
+    },
+    { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
+  );
+};
+
+function renderGuidedSosLocationBox() {
+  const box = document.getElementById('guidedSosLocBox');
+  const statusEl = document.getElementById('guidedSosLocStatus');
+  const detailEl = document.getElementById('guidedSosLocDetail');
+  const retryBtn = document.getElementById('guidedSosGpsRetryBtn');
+  if (!box || !statusEl || !detailEl) return;
+
+  box.className = 'sg-guided-loc-box';
+  if (state.guidedSos.gpsStatus === 'found') {
+    box.classList.add('found');
+    statusEl.textContent = 'Location found';
+    detailEl.textContent = state.guidedSos.gpsMessage;
+    if (retryBtn) retryBtn.style.display = 'inline-block';
+  } else if (state.guidedSos.gpsStatus === 'denied' || state.guidedSos.gpsStatus === 'unavailable') {
+    box.classList.add('warn');
+    statusEl.textContent = state.guidedSos.gpsStatus === 'denied' ? 'Location permission denied' : 'Location unavailable';
+    detailEl.textContent = state.guidedSos.gpsMessage;
+    if (retryBtn) retryBtn.style.display = 'inline-block';
   } else {
-    previewRow.style.display = 'none';
+    statusEl.textContent = 'Checking your location...';
+    detailEl.textContent = 'Please allow location access when your browser prompts you.';
+    if (retryBtn) retryBtn.style.display = 'none';
   }
 }
 
-function clearSosPhotoSelection() {
-  const input = document.getElementById('sosPhotoInput');
-  const previewRow = document.getElementById('sosPhotoPreviewRow');
-  const thumb = document.getElementById('sosPhotoThumb');
-  const nameEl = document.getElementById('sosPhotoName');
-  if (input) input.value = '';
-  if (previewRow) previewRow.style.display = 'none';
-  if (thumb) thumb.src = '';
-  if (nameEl) nameEl.textContent = '';
+function renderGuidedSosStep() {
+  const step = state.guidedSos.step;
+  const titles = {
+    1: 'What happened?',
+    2: 'Add a photo (optional)',
+    3: 'Your location',
+    4: 'Review and send',
+  };
+  const indicator = document.getElementById('guidedSosStepIndicator');
+  const heading = document.getElementById('guidedSosHeading');
+  if (indicator) indicator.textContent = `Step ${step} of 4`;
+  if (heading) heading.textContent = titles[step] || 'Emergency Help';
+
+  [1, 2, 3, 4].forEach(n => {
+    const el = document.getElementById(`guidedSosStep${n}`);
+    if (el) el.style.display = n === step ? 'block' : 'none';
+  });
+
+  const nextBtn = document.getElementById('guidedSosNextBtn');
+  const skipBtn = document.getElementById('guidedSosSkipBtn');
+  const sendBtn = document.getElementById('guidedSosSendBtn');
+  const backBtn = document.getElementById('guidedSosBackBtn');
+
+  if (backBtn) backBtn.style.display = 'inline-block';
+  if (skipBtn) skipBtn.style.display = (step === 2 && !state.guidedSos.photoFile) ? 'inline-block' : 'none';
+  if (nextBtn) {
+    nextBtn.style.display = step < 4 ? 'inline-flex' : 'none';
+    if (step === 2) {
+      nextBtn.style.display = state.guidedSos.photoFile ? 'inline-flex' : 'none';
+    }
+    nextBtn.textContent = 'Continue';
+  }
+  if (sendBtn) sendBtn.style.display = step === 4 ? 'inline-block' : 'none';
+
+  if (step === 3) {
+    renderGuidedSosLocationBox();
+  } else if (step === 4) {
+    const issueEl = document.getElementById('guidedReviewIssue');
+    const photoEl = document.getElementById('guidedReviewPhoto');
+    const locEl = document.getElementById('guidedReviewLocation');
+    const catText = state.guidedSos.categoryLabel || 'Other';
+    const detailsText = (state.guidedSos.details || '').trim();
+    if (issueEl) {
+      issueEl.innerHTML = `<strong>${escapeHtml(catText)}</strong>${detailsText ? `<div style="margin-top:0.2rem;color:#334155;">${escapeHtml(detailsText)}</div>` : ''}`;
+    }
+    if (photoEl) {
+      if (state.guidedSos.photoFile) {
+        photoEl.innerHTML = `
+          <div>${escapeHtml(state.guidedSos.photoFile.name)}</div>
+          ${state.guidedSos.photoDataUrl ? `<img src="${escapeHtml(state.guidedSos.photoDataUrl)}" alt="Photo preview" class="sg-review-thumb">` : ''}
+        `;
+      } else {
+        photoEl.textContent = 'No photo attached';
+      }
+    }
+    if (locEl) {
+      locEl.textContent = (state.guidedSos.gpsStatus === 'found' && state.guidedSos.gpsLat != null)
+        ? `Location found — ${state.guidedSos.gpsMessage}`
+        : 'Location not shared — officers will not see your live location.';
+    }
+  }
+
+  updateCallSecurityButtons();
+  initIcons();
 }
 
-function captureFreshGpsForSos() {
-  return new Promise((resolve) => {
-    if (!('geolocation' in navigator)) {
-      resolve({ usedFallback: true, errorMessage: 'Browser GPS unavailable; using campus coordinates.' });
+window.guidedSosGoNext = function () {
+  const step = state.guidedSos.step;
+  if (step === 1) {
+    const detailsInput = document.getElementById('guidedSosDetailsInput');
+    state.guidedSos.details = detailsInput ? detailsInput.value : state.guidedSos.details;
+    const hasCategory = Boolean(state.guidedSos.category);
+    const hasDetails = Boolean((state.guidedSos.details || '').trim());
+    if (!hasCategory && !hasDetails) {
+      const errEl = document.getElementById('guidedSosStep1Error');
+      if (errEl) {
+        errEl.textContent = 'Please choose an option or enter details about what happened before continuing.';
+        errEl.style.display = 'block';
+      }
       return;
     }
-    let finished = false;
-    const timer = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        resolve({ usedFallback: true, errorMessage: 'GPS lookup timed out; using your last detected location.' });
-      }
-    }, 3000);
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        state.userCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        state.hasFreshBrowserGps = true;
-        setGpsNotice('');
-        updateLocationDisplay();
-        resolve({ usedFallback: false, permissionDenied: false, errorMessage: '' });
-      },
-      (err) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        const msg = reportGpsError(err, false);
-        resolve({
-          usedFallback: true,
-          permissionDenied: Boolean(err && err.code === 1),
-          errorMessage: msg,
-        });
-      },
-      { enableHighAccuracy: true, timeout: 2800, maximumAge: 5000 }
-    );
-  });
-}
-
-async function handleSosTrigger() {
-  if (!state.auth.authenticated || !state.auth.organisation) {
-    showToast('Please sign in and join an organisation first.', 'danger');
-    switchView('join-org');
-    return;
   }
-
-  const confirmModal = document.getElementById('confirmModal');
-  if (state.sosPromptInProgress || (confirmModal && confirmModal.classList.contains('active'))) {
-    return;
-  }
-  state.sosPromptInProgress = true;
-
-  const sosBtn = document.getElementById('giantSosBtn');
-  if (sosBtn) sosBtn.disabled = true;
-
-  try {
-    const activePill = document.querySelector('.sos-type-pill.active');
-    const alertType = activePill ? activePill.dataset.type : 'ONE_TAP';
-    const gpsInfo = await captureFreshGpsForSos();
-
-    const zone = getNearestZone(state.userCoords.lat, state.userCoords.lng);
-    const zoneLabel = zone ? zone.name : 'Campus Grounds';
-    const photoInput = document.getElementById('sosPhotoInput');
-    const photoFile = (photoInput && photoInput.files && photoInput.files[0]) ? photoInput.files[0] : null;
-
-    const summaryParts = [
-      `Send a ${alertType === 'SILENT' ? 'Silent' : 'Normal'} SOS alert to ${state.auth.organisation.name} Security?`,
-      `Location: ${zoneLabel} (${state.userCoords.lat.toFixed(5)}, ${state.userCoords.lng.toFixed(5)}).`,
-      photoFile ? `Photo attached: ${photoFile.name}.` : 'No photo attached.',
-    ];
-    if (gpsInfo.errorMessage) {
-      summaryParts.push(`Note: ${gpsInfo.errorMessage}`);
+  if (step < 4) {
+    state.guidedSos.step = step + 1;
+    renderGuidedSosStep();
+    if (state.guidedSos.step === 3 && state.guidedSos.gpsStatus === 'idle') {
+      requestGuidedSosLocation();
     }
-
-    if (sosBtn) sosBtn.blur();
-    confirmAction('Send Emergency SOS?', summaryParts.join(' '), () => {
-      sendConfirmedSos(alertType, photoFile, !gpsInfo.permissionDenied);
-    });
-  } finally {
-    state.sosPromptInProgress = false;
-    if (sosBtn) sosBtn.disabled = false;
   }
-}
+};
 
-async function sendConfirmedSos(alertType, photoFile = null, allowLiveTracking = true) {
-  const errBanner = document.getElementById('sosSendErrorBanner');
-  if (errBanner) errBanner.style.display = 'none';
-  if (alertType !== 'SILENT') playEmergencySound();
-  showToast(`Sending ${alertType === 'SILENT' ? 'Silent ' : ''}SOS to ${state.auth.organisation.name} Security...`, 'danger');
+window.guidedSosGoBack = function () {
+  if (state.guidedSos.step <= 1) {
+    cancelGuidedSosFlow();
+    return;
+  }
+  state.guidedSos.step -= 1;
+  renderGuidedSosStep();
+};
 
-  const noteInput = document.getElementById('sosNoteInput');
-  const noteVal = noteInput ? noteInput.value.trim() : '';
+window.submitGuidedSos = async function () {
+  const sendBtn = document.getElementById('guidedSosSendBtn');
+  const stepErr = document.getElementById('guidedSosSendError');
+  const stepErrText = document.getElementById('guidedSosSendErrorText');
+  if (stepErr) stepErr.style.display = 'none';
+  if (sendBtn) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Sending...';
+  }
+
+  const chosenCat = state.guidedSos.category || 'OTHER';
+  const details = (state.guidedSos.details || '').trim();
+  const hasGps = state.guidedSos.gpsStatus === 'found' && state.guidedSos.gpsLat != null && state.guidedSos.gpsLng != null;
 
   try {
     const formData = new FormData();
-    formData.append('latitude', String(state.userCoords.lat));
-    formData.append('longitude', String(state.userCoords.lng));
-    formData.append('alert_type', alertType);
+    if (hasGps) {
+      formData.append('latitude', String(state.guidedSos.gpsLat));
+      formData.append('longitude', String(state.guidedSos.gpsLng));
+    }
+    formData.append('category', chosenCat);
     formData.append('user_name', state.auth.full_name || state.auth.username);
     formData.append('user_phone', state.auth.phone_number || '');
-    formData.append(
-      'notes',
-      noteVal || `${alertType === 'SILENT' ? 'Silent' : 'One-tap'} SOS distress triggered near ${state.userCoords.lat.toFixed(5)}, ${state.userCoords.lng.toFixed(5)}`
-    );
-    if (photoFile) {
-      formData.append('image_evidence', photoFile);
+    formData.append('notes', details || `${GUIDED_CATEGORY_LABELS[chosenCat] || 'Emergency'} reported`);
+    formData.append('description', details || `${GUIDED_CATEGORY_LABELS[chosenCat] || 'Emergency'} reported`);
+    if (state.guidedSos.photoFile) {
+      formData.append('image_evidence', state.guidedSos.photoFile);
     }
 
     const res = await apiFetch('/api/sos/trigger/', {
       method: 'POST',
       body: formData,
     });
-
     const result = await res.json().catch(() => ({}));
+
     if (!res.ok) {
-      state.lastFailedSosPayload = { alertType, photoFile, allowLiveTracking };
       const errDetail = result.image_evidence
         ? `Photo error: ${Array.isArray(result.image_evidence) ? result.image_evidence[0] : result.image_evidence}`
         : (res.status === 429
-          ? (result.error || 'Too many SOS submissions. Wait or call campus emergency number.')
+          ? (result.error || 'Too many SOS submissions. Please wait or call campus emergency number.')
           : 'Not sent. Try again or call campus emergency number.');
+      if (stepErr && stepErrText) {
+        stepErrText.textContent = errDetail;
+        stepErr.style.display = 'block';
+      }
       showSosFailureBanner(errDetail);
       showToast(errDetail, 'danger');
       return;
     }
 
-    state.lastFailedSosPayload = null;
-    if (noteInput) noteInput.value = '';
-    clearSosPhotoSelection();
+    cancelGuidedSosFlow();
+    const errBanner = document.getElementById('sosSendErrorBanner');
+    if (errBanner) errBanner.style.display = 'none';
+
     state.mySosId = String(result.id);
     state.mySosData = result;
     localStorage.removeItem(`sg_dismissed_sos_${state.auth.organisation.id}`);
     renderMySosStatusBanner();
 
-    showToast(`🚨 Emergency SOS Submitted! Ref #SOS-${result.id} — Keep screen open while sharing location.`, 'danger');
+    showToast(`SOS sent (#SOS-${result.id}). Keep this screen open.`, 'danger');
 
-    // Start live GPS tracking strictly while this SOS is active
     const liveToggle = document.getElementById('liveGpsShareToggle');
-    if (allowLiveTracking && liveToggle && 'geolocation' in navigator) {
+    if (hasGps && liveToggle && 'geolocation' in navigator) {
       liveToggle.checked = true;
       startGpsWatch();
-      syncLiveLocationIfNeeded(state.userCoords.lat, state.userCoords.lng, true);
+      syncLiveLocationIfNeeded(state.guidedSos.gpsLat, state.guidedSos.gpsLng, true);
     }
 
-    await Promise.all([fetchMapData(), fetchAnalyticsData(), fetchNotifications()]);
+    await Promise.all([fetchMapData(), fetchNotifications()]);
     if (state.auth.is_security) await fetchActiveSos();
     updateMapZones();
     updateMapSosMarkers();
-    openSosActiveModal(result);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
-    state.lastFailedSosPayload = { alertType, photoFile, allowLiveTracking };
-    showSosFailureBanner('Not sent. Try again or call campus emergency number.');
-    showToast('Not sent. Try again or call campus emergency number.', 'danger');
+    const msg = 'Not sent. Try again or call campus emergency number.';
+    if (stepErr && stepErrText) {
+      stepErrText.textContent = msg;
+      stepErr.style.display = 'block';
+    }
+    showSosFailureBanner(msg);
+    showToast(msg, 'danger');
+  } finally {
+    if (sendBtn) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Send SOS';
+    }
   }
-}
+};
 
 function getCampusSecurityPhone() {
   const org = state.auth && state.auth.organisation;
@@ -1742,21 +1975,27 @@ function getCampusSecurityPhone() {
 
 function updateCallSecurityButtons() {
   const phone = getCampusSecurityPhone();
-  const callBtn = document.getElementById('callCampusSecurityBtn');
-  const callLabel = document.getElementById('callCampusSecurityLabel');
-  const unsetMsg = document.getElementById('callCampusSecurityUnset');
-  const errCallLink = document.getElementById('sosErrorCallLink');
-  if (callBtn) {
-    if (phone) {
-      callBtn.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
-      callBtn.style.display = 'inline-flex';
-      if (callLabel) callLabel.textContent = `Call Campus Security (${phone})`;
-      if (unsetMsg) unsetMsg.style.display = 'none';
-    } else {
-      callBtn.style.display = 'none';
-      if (unsetMsg) unsetMsg.style.display = 'block';
+  const pairs = [
+    { btn: 'callCampusSecurityBtn', lbl: 'callCampusSecurityLabel', unset: 'callCampusSecurityUnset' },
+    { btn: 'guidedSosCallBtn', lbl: 'guidedSosCallLabel', unset: 'guidedSosCallUnset' },
+  ];
+  pairs.forEach(p => {
+    const callBtn = document.getElementById(p.btn);
+    const callLabel = document.getElementById(p.lbl);
+    const unsetMsg = document.getElementById(p.unset);
+    if (callBtn) {
+      if (phone) {
+        callBtn.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
+        callBtn.style.display = 'inline-flex';
+        if (callLabel) callLabel.textContent = `Call Campus Security (${phone})`;
+        if (unsetMsg) unsetMsg.style.display = 'none';
+      } else {
+        callBtn.style.display = 'none';
+        if (unsetMsg) unsetMsg.style.display = 'block';
+      }
     }
-  }
+  });
+  const errCallLink = document.getElementById('sosErrorCallLink');
   if (errCallLink) {
     if (phone) {
       errCallLink.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
@@ -1778,8 +2017,15 @@ function showSosFailureBanner(message) {
 }
 
 window.retryFailedSos = function () {
-  const p = state.lastFailedSosPayload || { alertType: 'ONE_TAP', photoFile: null, allowLiveTracking: true };
-  sendConfirmedSos(p.alertType, p.photoFile, p.allowLiveTracking);
+  if (state.guidedSos && (state.guidedSos.category || state.guidedSos.details)) {
+    const overlay = document.getElementById('guidedSosOverlay');
+    if (overlay) overlay.style.display = 'flex';
+    state.guidedSos.step = 4;
+    renderGuidedSosStep();
+    submitGuidedSos();
+  } else {
+    openGuidedSosFlow();
+  }
 };
 
 window.cancelMyActiveSos = function (sosId) {
@@ -1810,17 +2056,16 @@ window.cancelMyActiveSos = function (sosId) {
 };
 
 function getFriendlySosStatusLabel(s) {
-  if (!s) return 'Submitted';
-  if (s.status_display) return s.status_display;
+  if (!s) return 'Sent';
   const map = {
-    ACTIVE: 'Submitted',
-    ACKNOWLEDGED: 'Accepted',
-    RESPONDING: 'En Route',
+    ACTIVE: 'Sent',
+    ACKNOWLEDGED: 'Security received',
+    RESPONDING: 'Officer on the way',
     RESOLVED: 'Resolved',
     CANCELLED: 'Cancelled',
     FALSE_ALARM: 'False Alarm',
   };
-  return map[s.status] || s.status;
+  return map[s.status] || s.status_display || s.status;
 }
 
 function renderMySosStatusBanner() {
@@ -1839,8 +2084,12 @@ function renderMySosStatusBanner() {
   let stateVariant = 'active';
   let badgeClass = 'status-pending';
   let statusBadgeText = getFriendlySosStatusLabel(s);
-  let titleText = 'SOS Submitted — Waiting for Security';
-  let detailText = `Alert sent to ${escapeHtml(s.organisation_name || 'Campus')} Security. Keep this screen open while sharing location.`;
+  const locShared = s.latitude !== null && s.latitude !== undefined && s.longitude !== null && s.longitude !== undefined;
+  const liveNote = locShared
+    ? 'Keep this screen open while sharing your live location.'
+    : 'Live location was not shared with officers.';
+  let titleText = 'SOS Sent — Waiting for Security';
+  let detailText = `Alert sent to ${escapeHtml(s.organisation_name || 'Campus')} Security. ${liveNote}`;
   let stepIndex = 1;
 
   const responses = Array.isArray(s.officer_responses) ? s.officer_responses : [];
@@ -1851,24 +2100,24 @@ function renderMySosStatusBanner() {
   if (s.status === 'ACKNOWLEDGED') {
     stateVariant = 'responding';
     badgeClass = 'status-dispatched';
-    titleText = 'SOS Accepted by Campus Security';
+    titleText = 'Security received your SOS';
     detailText = respListText
-      ? `Accepted by ${respListText}.`
-      : `Accepted by ${escapeHtml(s.acknowledged_by || 'Campus Security')}.`;
+      ? `Accepted by ${respListText}. ${liveNote}`
+      : `Accepted by ${escapeHtml(s.acknowledged_by || 'Campus Security')}. ${liveNote}`;
     stepIndex = 2;
   } else if (s.status === 'RESPONDING') {
     stateVariant = 'responding';
     badgeClass = 'status-dispatched';
-    titleText = 'Security Officer Is En Route';
+    titleText = 'Officer on the way';
     const officerLabel = s.assigned_officer_name || s.responder_assigned || 'Security Patrol';
     detailText = respListText
-      ? `Responding officers: ${respListText}.`
-      : `${escapeHtml(officerLabel)} is heading to your location.`;
+      ? `Responding officers: ${respListText}. ${liveNote}`
+      : `${escapeHtml(officerLabel)} is heading to help. ${liveNote}`;
     stepIndex = 3;
   } else if (s.status === 'RESOLVED' || s.status === 'TEST') {
     stateVariant = 'resolved';
     badgeClass = 'status-resolved';
-    titleText = 'Emergency Resolved — Safe';
+    titleText = 'Resolved — Safe';
     detailText = `Alert #SOS-${s.id} was marked Resolved. Live location sharing has stopped.`;
     stepIndex = 4;
   } else if (s.status === 'CANCELLED') {
@@ -1886,9 +2135,9 @@ function renderMySosStatusBanner() {
   }
 
   const steps = [
-    { num: 1, label: 'Submitted' },
-    { num: 2, label: 'Accepted' },
-    { num: 3, label: 'En Route' },
+    { num: 1, label: 'Sent' },
+    { num: 2, label: 'Security received' },
+    { num: 3, label: 'Officer on the way' },
     { num: 4, label: statusBadgeText === 'Cancelled' ? 'Cancelled' : (statusBadgeText === 'False Alarm' ? 'False Alarm' : 'Resolved') },
   ];
 
@@ -1906,6 +2155,9 @@ function renderMySosStatusBanner() {
     </div>
   `;
 
+  const categoryTag = s.category_display ? `<span class="badge-category">${escapeHtml(s.category_display)}</span>` : '';
+  const descLine = s.notes ? `<div style="font-size:0.86rem;color:#334155;margin-top:0.3rem;">${escapeHtml(s.notes)}</div>` : '';
+
   banner.style.display = 'block';
   banner.className = `sg-card sg-sos-status-card sg-sos-${stateVariant}`;
   banner.innerHTML = `
@@ -1913,11 +2165,13 @@ function renderMySosStatusBanner() {
       <div>
         <div class="sg-sos-status-title-row">
           <strong class="sg-sos-status-title">${titleText}</strong>
+          ${categoryTag}
           <span class="badge-status ${badgeClass}">${escapeHtml(statusBadgeText)}</span>
         </div>
         <div class="sg-sos-status-detail">
           <strong>Ref #SOS-${s.id}</strong> • ${detailText} ${s.zone_name ? `(${escapeHtml(s.zone_name)})` : ''}
         </div>
+        ${descLine}
       </div>
       <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
         ${s.is_active ? `
@@ -1953,16 +2207,22 @@ function openSosActiveModal(sosData) {
     ? `<div style="margin-top: 0.85rem; text-align: center;"><button type="button" class="sg-btn-cancel-sos" onclick="cancelMyActiveSos(${sosData.id})">Cancel - I'm safe</button></div>`
     : '';
 
+  const locText = (sosData.latitude !== null && sosData.latitude !== undefined && sosData.longitude !== null && sosData.longitude !== undefined)
+    ? `${Number(sosData.latitude).toFixed(5)}, ${Number(sosData.longitude).toFixed(5)}`
+    : 'Not shared (GPS denied)';
+
   detailsEl.innerHTML = `
     <div style="text-align: center; margin-bottom: 1.1rem;">
       <div class="sg-modal-alert-icon">🚨</div>
       <h3 class="sg-modal-alert-title">Emergency SOS Sent</h3>
-      <p class="sg-modal-alert-sub">Keep this screen open while sharing live location. ${escapeHtml(sosData.organisation_name || 'Campus')} Security Officers &amp; Admins have been alerted.</p>
+      <p class="sg-modal-alert-sub">Keep this screen open while sharing your live location. ${escapeHtml(sosData.organisation_name || 'Campus')} Security Officers &amp; Admins have been alerted.</p>
     </div>
     <div class="sg-sos-modal-summary">
       <div><strong>Reference:</strong> #SOS-${sosData.id}</div>
+      <div><strong>Category:</strong> ${escapeHtml(sosData.category_display || 'Other')}</div>
+      <div><strong>Details:</strong> ${escapeHtml(sosData.notes || 'None')}</div>
       <div><strong>Nearest Zone:</strong> ${escapeHtml(sosData.zone_name || 'Campus Grounds')}</div>
-      <div><strong>Location Sent:</strong> ${Number(sosData.latitude).toFixed(5)}, ${Number(sosData.longitude).toFixed(5)}</div>
+      <div><strong>Location Sent:</strong> ${escapeHtml(locText)}</div>
       <div><strong>Status:</strong> <span class="badge-status ${sosData.is_active ? 'status-pending' : 'status-resolved'}">${escapeHtml(statusLine)}</span></div>
     </div>
     ${cancelBtnHtml}
@@ -2293,10 +2553,14 @@ function renderActiveSosStream() {
     const liveMarker = (state.locationMarkers || []).find(
       m => m.marker_type === 'STUDENT' && s.user && m.user === s.user
     );
-    const targetLat = liveMarker ? liveMarker.latitude : s.latitude;
-    const targetLng = liveMarker ? liveMarker.longitude : s.longitude;
+    const hasCoords = s.latitude !== null && s.latitude !== undefined && s.longitude !== null && s.longitude !== undefined;
+    const targetLat = liveMarker ? liveMarker.latitude : (hasCoords ? s.latitude : null);
+    const targetLng = liveMarker ? liveMarker.longitude : (hasCoords ? s.longitude : null);
+    const locDisplayText = hasCoords
+      ? `${escapeHtml(s.zone_name || 'Campus')} (${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)})`
+      : 'Location not shared (GPS denied)';
     const sosStatusLabel = s.status === 'ACTIVE'
-      ? (s.is_unacknowledged ? 'Unacknowledged SOS' : 'Submitted')
+      ? (s.is_unacknowledged ? 'Unacknowledged SOS' : 'Sent')
       : getFriendlySosStatusLabel(s);
 
     const respondingHtml = responses.length
@@ -2331,14 +2595,14 @@ function renderActiveSosStream() {
           ${renderProfileAvatarHtml(s.student_profile_photo, s.user_name || 'Student', 34)}
           <span class="sos-card-name sg-sos-caller">🚨 ${escapeHtml(s.user_name || 'Student')}</span>
           <span class="sos-card-time sg-sos-time" data-time-ago="${s.id}">${escapeHtml(s.time_ago || 'Just now')}</span>
-          <span class="sg-alert-type-pill">${s.alert_type === 'SILENT' ? 'Silent SOS' : 'Normal SOS'}</span>
+          <span class="badge-category">${escapeHtml(s.category_display || 'Other')}</span>
           <span class="badge-status ${s.status === 'ACTIVE' ? 'status-pending' : 'status-dispatched'}">${escapeHtml(sosStatusLabel)}</span>
           <span data-wait-badge="${s.id}" class="sg-esc-badge" ${s.is_unacknowledged ? 'style="background:#fee2e2;color:#991b1b;border-color:#fca5a5;"' : ''}>
             ${escapeHtml(formatSosWaitLabel(s))}
           </span>
         </div>
         <div class="sos-card-loc sg-sos-loc">
-          📍 <strong>${escapeHtml(s.zone_name || 'Campus')}</strong> (${Number(s.latitude).toFixed(4)}, ${Number(s.longitude).toFixed(4)})
+          📍 <strong>${locDisplayText}</strong>
           • Phone: ${escapeHtml(s.user_phone || 'Unlisted')}
           • Assigned: <strong>${escapeHtml(assignedName)}</strong>
           ${s.acknowledged_by ? ` • Accepted by: <strong>${escapeHtml(s.acknowledged_by)}</strong>` : ''}
@@ -2349,9 +2613,7 @@ function renderActiveSosStream() {
             <span>(${formatDate(liveMarker.updated_at)})</span>
           </div>
         ` : ''}
-        ${s.notes ? `
-          <div class="sg-sos-notes">${escapeHtml(s.notes)}</div>
-        ` : ''}
+        <div class="sg-sos-notes">${escapeHtml(s.notes || 'No extra description provided.')}</div>
         ${s.image_evidence ? `
           <div style="margin-top:0.5rem;">
             <a href="${escapeHtml(s.image_evidence)}" target="_blank" rel="noopener">
@@ -2373,9 +2635,11 @@ function renderActiveSosStream() {
         </div>
       </div>
       <div class="sos-card-actions sg-sec-actions">
-        <button type="button" class="sg-btn-outline" onclick="focusSosOnMap(${targetLat}, ${targetLng}, ${s.id})">
-          <i data-lucide="map-pin" style="width: 14px; height: 14px;"></i> View on Map
-        </button>
+        ${(targetLat !== null && targetLng !== null) ? `
+          <button type="button" class="sg-btn-outline" onclick="focusSosOnMap(${targetLat}, ${targetLng}, ${s.id})">
+            <i data-lucide="map-pin" style="width: 14px; height: 14px;"></i> View on Map
+          </button>
+        ` : ''}
         ${!myResp ? `
           <button type="button" class="btn-sos-dispatch sg-btn-accept" onclick="handleSosAction(${s.id}, 'ACKNOWLEDGE')">
             <i data-lucide="check"></i> Accept Alert
@@ -2655,7 +2919,49 @@ async function loadOrgAdminData() {
     renderOrgZonesAndContactsManage();
     await fetchActiveSos();
     renderOrgAdminUnackBanner();
+    updateOrgAdminSummary();
+    initIcons();
   } catch (e) { }
+}
+
+function updateOrgAdminSummary() {
+  const members = Array.isArray(state.orgMembersList) ? state.orgMembersList : [];
+  const approvedCount = members.filter(m => m.status === 'APPROVED').length || (state.auth.organisation ? (state.auth.organisation.member_count || 0) : 0);
+  const pendingCount = members.filter(m => m.status === 'PENDING').length || (state.auth.organisation ? (state.auth.organisation.pending_requests_count || 0) : 0);
+  const activeSosList = Array.isArray(state.activeSos) ? state.activeSos : [];
+  const activeCount = activeSosList.length;
+  const unackCount = activeSosList.filter(s => s.status === 'ACTIVE' && Boolean(s.is_unacknowledged)).length;
+  const zoneCount = Array.isArray(state.zones) ? state.zones.length : 0;
+
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+  setText('adminStatActiveSos', activeCount);
+  setText('adminStatZones', zoneCount);
+  setText('adminStatMembers', approvedCount);
+  setText('adminStatPending', pendingCount);
+  setText('adminTabMembersCount', members.length || approvedCount);
+
+  const activeChip = document.getElementById('adminStatActiveChip');
+  if (activeChip) {
+    activeChip.textContent = activeCount > 0 ? 'Live' : 'Clear';
+    activeChip.className = `sg-mini-pill ${activeCount > 0 ? 'danger' : 'sage'}`;
+  }
+  const pendingChip = document.getElementById('adminStatPendingChip');
+  if (pendingChip) {
+    pendingChip.textContent = pendingCount > 0 ? 'Review' : 'Reviewed';
+    pendingChip.className = `sg-mini-pill ${pendingCount > 0 ? 'danger' : 'sage'}`;
+  }
+  const urgentTabChip = document.getElementById('adminTabSosUrgent');
+  if (urgentTabChip) {
+    if (unackCount > 0 || activeCount > 0) {
+      urgentTabChip.textContent = unackCount > 0 ? `${unackCount} Urgent` : `${activeCount} Active`;
+      urgentTabChip.style.display = 'inline-flex';
+    } else {
+      urgentTabChip.style.display = 'none';
+    }
+  }
 }
 
 function renderOrgAdminSosOverview(overview) {
@@ -2671,19 +2977,24 @@ function renderOrgAdminSosOverview(overview) {
       alertsEl.innerHTML = alerts.map(s => {
         const resps = Array.isArray(s.officer_responses) ? s.officer_responses : [];
         const isUnack = Boolean(s.is_unacknowledged && s.status === 'ACTIVE');
+        const hasCoords = s.latitude !== null && s.latitude !== undefined && s.longitude !== null && s.longitude !== undefined;
         return `
           <div class="sg-admin-sos-card ${isUnack ? 'unacknowledged' : ''}">
             <div style="display:flex; justify-content:space-between; gap:0.5rem; flex-wrap:wrap; align-items:center;">
-              <div style="display:flex; align-items:center; gap:0.55rem;">
+              <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
                 ${renderProfileAvatarHtml(s.student_profile_photo, s.user_name || 'Student', 32)}
                 <strong>#SOS-${s.id} • ${escapeHtml(s.user_name || 'Student')}</strong>
+                <span class="badge-category">${escapeHtml(s.category_display || 'Other')}</span>
               </div>
               <span class="badge-status ${s.is_active ? 'status-pending' : 'status-resolved'}">
                 ${isUnack ? 'Unacknowledged • ' : ''}${escapeHtml(getFriendlySosStatusLabel(s))}
               </span>
             </div>
-            <div style="font-size:0.8rem; color:#475569; margin-top:0.35rem;">
-              ${escapeHtml(s.zone_name || 'Campus Grounds')} • ${formatDate(s.triggered_at)}
+            <div style="font-size:0.84rem; color:#0f172a; margin-top:0.35rem;">
+              ${escapeHtml(s.notes || 'No extra description provided.')}
+            </div>
+            <div style="font-size:0.8rem; color:#475569; margin-top:0.25rem;">
+              ${hasCoords ? escapeHtml(s.zone_name || 'Campus Grounds') : 'Location not shared (GPS denied)'} • ${formatDate(s.triggered_at)}
               ${s.realert_count ? ` • Re-alerts: ${s.realert_count}/3` : ''}
             </div>
             ${resps.length ? `
@@ -2752,7 +3063,8 @@ function renderOrgAdminUnackBanner() {
         ${unack.map(s => `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;background:#ffffff;border:1px solid #fecaca;border-radius:8px;padding:0.6rem 0.85rem;">
             <span style="font-size:0.88rem;color:#111827;">
-              <strong>#SOS-${s.id}</strong> • ${escapeHtml(s.user_name || 'Student')} • ${escapeHtml(s.zone_name || 'Campus')}
+              <strong>#SOS-${s.id}</strong> (${escapeHtml(s.category_display || 'Other')}) • ${escapeHtml(s.user_name || 'Student')} • ${escapeHtml(s.zone_name || 'Campus')}
+              ${s.notes ? ` — ${escapeHtml(s.notes)}` : ''}
               • <span style="color:#991b1b;font-weight:600;">Unacknowledged (Re-alert ${Number(s.realert_count || 0)}/3, waiting ${formatWaitDuration(s.wait_seconds)})</span>
             </span>
             <button type="button" class="btn-sos-dispatch sg-btn-accept" style="padding:0.35rem 0.75rem;font-size:0.82rem;" onclick="handleSosAction(${s.id}, 'ACKNOWLEDGE')">
@@ -3130,6 +3442,7 @@ function updateSecurityMiniMap() {
       );
       const lat = liveMarker ? liveMarker.latitude : sos.latitude;
       const lng = liveMarker ? liveMarker.longitude : sos.longitude;
+      if (lat === null || lat === undefined || lng === null || lng === undefined) return;
       const sosIcon = L.divIcon({
         className: 'sos-custom-icon',
         html: `<div class="sos-map-pulse-marker"></div>`,
@@ -3140,7 +3453,7 @@ function updateSecurityMiniMap() {
       marker.bindPopup(`
         <div>
           <strong style="color:#dc2626;">🚨 SOS #${sos.id}: ${escapeHtml(sos.user_name || 'Student')}</strong>
-          <div style="font-size:0.78rem; margin-top:2px;">${escapeHtml(sos.zone_name || 'Campus')} • ${escapeHtml(sos.status_display || sos.status)}</div>
+          <div style="font-size:0.78rem; margin-top:2px;">${escapeHtml(sos.category_display || 'Other')} • ${escapeHtml(sos.zone_name || 'Campus')} • ${escapeHtml(getFriendlySosStatusLabel(sos))}</div>
         </div>
       `);
       state.securitySosMarkersById[sos.id] = marker;
@@ -3148,8 +3461,10 @@ function updateSecurityMiniMap() {
   }
 
   if (state.activeSos && state.activeSos.length > 0) {
-    const first = state.activeSos[0];
-    state.securityMap.setView([first.latitude, first.longitude], state.securityMap.getZoom() || 16);
+    const firstWithCoords = state.activeSos.find(s => s.latitude !== null && s.latitude !== undefined && s.longitude !== null && s.longitude !== undefined);
+    if (firstWithCoords) {
+      state.securityMap.setView([firstWithCoords.latitude, firstWithCoords.longitude], state.securityMap.getZoom() || 16);
+    }
   }
 }
 
@@ -3420,6 +3735,7 @@ function updateMapSosMarkers() {
   if (!state.auth.is_security) return;
 
   state.activeSos.forEach(sos => {
+    if (sos.latitude === null || sos.latitude === undefined || sos.longitude === null || sos.longitude === undefined) return;
     const sosIcon = L.divIcon({
       className: 'sos-custom-icon',
       html: `<div class="sos-map-pulse-marker"></div>`,
@@ -3647,7 +3963,9 @@ function startAutoRefresh() {
     if (state.auth.is_security && state.auth.authenticated) {
       await fetchActiveSos();
       if (state.currentView === 'command' && state.auth.authenticated) {
-        await Promise.all([fetchIncidents(state.activeStatusFilter), fetchAnalyticsData()]);
+        const secTasks = [fetchIncidents(state.activeStatusFilter)];
+        if (isAiUiEnabled()) secTasks.push(fetchAnalyticsData());
+        await Promise.all(secTasks);
         renderCommandCenterTable();
         updateSecurityMiniMap();
       } else if (state.currentView === 'orgadmin' && state.auth.authenticated) {
@@ -3702,6 +4020,10 @@ function renderNotificationBell() {
     badge.textContent = state.unreadCount;
     badge.style.display = state.unreadCount > 0 ? 'inline-flex' : 'none';
   }
+  const bellBtn = document.getElementById('notifBellBtn');
+  if (bellBtn) {
+    bellBtn.classList.toggle('has-unread', state.unreadCount > 0);
+  }
   if (!listEl) return;
   if (!state.notifications.length) {
     listEl.innerHTML = '<div class="notif-empty">No notifications yet.</div>';
@@ -3716,7 +4038,7 @@ function renderNotificationBell() {
         ${avatar}
         <div style="flex:1; min-width:0;">
           <div class="notif-item-title">${escapeHtml(n.title)}</div>
-          <div class="notif-item-msg">${escapeHtml(n.message)}</div>
+          <div class="notif-item-msg">${escapeHtml(n.message)}${d && d.description ? ` — “${escapeHtml(d.description.slice(0, 70))}”` : ''}</div>
           <div class="notif-item-time">${escapeHtml(n.time_ago || formatDate(n.created_at))} • ${n.is_read ? 'Read' : 'Unread'}</div>
         </div>
       </button>
@@ -3774,6 +4096,8 @@ window.openSosDetailById = async function (sosId) {
     student_name: s.user_name || 'Student',
     student_phone: s.user_phone,
     student_profile_photo: s.student_profile_photo,
+    category: s.category || 'OTHER',
+    category_display: s.category_display || 'Other',
     description: s.notes,
     evidence_photo: s.image_evidence,
     latitude: s.latitude,
@@ -3801,9 +4125,12 @@ function renderSosDetailModal(d) {
     ? `<img src="${escapeHtml(d.student_profile_photo)}" alt="Student profile photo" class="sg-profile-avatar">`
     : `<div class="sg-profile-avatar">${escapeHtml(initials)}</div>`;
 
+  const hasCoords = d.latitude !== null && d.latitude !== undefined && d.longitude !== null && d.longitude !== undefined;
   const liveCoords = d.live_location
     ? `${Number(d.live_location.latitude).toFixed(5)}, ${Number(d.live_location.longitude).toFixed(5)} (Live ${formatDate(d.live_location.updated_at)})`
-    : `${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)} (At SOS trigger)`;
+    : (hasCoords
+      ? `${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)} (At SOS trigger)`
+      : 'Location not shared (GPS denied by user)');
 
   const resps = Array.isArray(d.officer_responses) ? d.officer_responses : [];
   const respsHtml = resps.length
@@ -3827,14 +4154,15 @@ function renderSosDetailModal(d) {
           <div style="font-size:0.8rem; color:#475569;">Profile Photo • ${escapeHtml(d.student_phone || 'No phone listed')}</div>
         </div>
         <span class="badge-status ${d.is_active ? 'status-pending' : 'status-resolved'}" style="margin-left:auto;">
-          ${escapeHtml(d.status_display || d.status)}
+          ${escapeHtml(getFriendlySosStatusLabel(d))}
         </span>
       </div>
 
       <div class="sg-sos-modal-summary">
-        <div><strong>SOS Time:</strong> ${formatDate(d.triggered_at)} (${escapeHtml(d.time_ago || '')})</div>
+        <div><strong>Category:</strong> ${escapeHtml(d.category_display || 'Other')}</div>
         <div><strong>Description:</strong> ${escapeHtml(d.description || 'No description provided')}</div>
-        <div><strong>Location (${escapeHtml(d.zone_name || 'Campus')}):</strong> ${escapeHtml(liveCoords)}</div>
+        <div><strong>SOS Time:</strong> ${formatDate(d.triggered_at)} (${escapeHtml(d.time_ago || '')})</div>
+        <div><strong>Location (${hasCoords ? escapeHtml(d.zone_name || 'Campus') : 'Unavailable'}):</strong> ${escapeHtml(liveCoords)}</div>
         <div><strong>Responding Officers:</strong> ${respsHtml}</div>
       </div>
 

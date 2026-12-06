@@ -315,6 +315,14 @@ class SOSAlert(models.Model):
         ('FALL', 'Impact / Fall Detection'),
     ]
 
+    CATEGORY_CHOICES = [
+        ('MEDICAL', 'Medical emergency'),
+        ('HARASSMENT', 'Threat or harassment'),
+        ('FIRE', 'Fire'),
+        ('ACCIDENT', 'Accident'),
+        ('OTHER', 'Other'),
+    ]
+
     STATUS_CHOICES = [
         ('ACTIVE', 'Submitted'),
         ('ACKNOWLEDGED', 'Accepted'),
@@ -331,11 +339,12 @@ class SOSAlert(models.Model):
     user_phone = models.CharField(max_length=20, blank=True)
 
     zone = models.ForeignKey(CampusZone, on_delete=models.SET_NULL, null=True, blank=True, related_name='sos_alerts')
-    latitude = models.FloatField()
-    longitude = models.FloatField()
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
     accuracy_meters = models.FloatField(default=5.0)
 
     alert_type = models.CharField(max_length=20, choices=ALERT_TYPES, default='ONE_TAP')
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='OTHER', blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
     is_active = models.BooleanField(default=True)
 

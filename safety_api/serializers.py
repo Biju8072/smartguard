@@ -266,6 +266,7 @@ class SOSAlertSerializer(serializers.ModelSerializer):
     organisation_name = serializers.CharField(source='organisation.name', read_only=True)
     zone_name = serializers.CharField(source='zone.name', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
     assigned_officer_name = serializers.SerializerMethodField()
     time_ago = serializers.SerializerMethodField()
     wait_seconds = serializers.SerializerMethodField()
@@ -279,7 +280,7 @@ class SOSAlertSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'organisation', 'organisation_name', 'user', 'user_name', 'user_phone',
             'student_profile_photo', 'zone', 'zone_name', 'latitude', 'longitude', 'live_location',
-            'accuracy_meters', 'alert_type', 'status', 'status_display', 'is_active', 'triggered_at',
+            'accuracy_meters', 'alert_type', 'category', 'category_display', 'status', 'status_display', 'is_active', 'triggered_at',
             'acknowledged_at', 'acknowledged_by', 'resolved_at',
             'responder_assigned', 'assigned_officer', 'assigned_officer_name',
             'escalation_level', 'last_escalated_at', 'is_unacknowledged', 'realert_count',
@@ -352,6 +353,8 @@ class SOSAlertSerializer(serializers.ModelSerializer):
             data['user_name'] = 'Campus Member'
             data['user_phone'] = ''
             data['student_profile_photo'] = None
+            data['category'] = 'OTHER'
+            data['category_display'] = 'Other'
             data['notes'] = ''
             data['image_evidence'] = None
             data['latitude'] = instance.zone.latitude if instance.zone else None
@@ -433,21 +436,23 @@ class NotificationSerializer(serializers.ModelSerializer):
         own_sos = bool(request and alert.user_id == request.user.id)
         serialized = SOSAlertSerializer(alert, context={'request': request, 'own_sos': own_sos}).data
         return {
-            'id': serialized['id'],
-            'student_name': serialized['user_name'] or 'Student',
-            'student_phone': serialized['user_phone'],
-            'student_profile_photo': serialized['student_profile_photo'],
-            'description': serialized['notes'],
-            'evidence_photo': serialized['image_evidence'],
-            'latitude': serialized['latitude'],
-            'longitude': serialized['longitude'],
-            'live_location': serialized['live_location'],
-            'zone_name': serialized['zone_name'] or 'Campus Grounds',
-            'triggered_at': serialized['triggered_at'],
-            'time_ago': serialized['time_ago'],
-            'status': serialized['status'],
-            'status_display': serialized['status_display'],
-            'is_active': serialized['is_active'],
-            'is_unacknowledged': serialized['is_unacknowledged'],
-            'officer_responses': serialized['officer_responses'],
+            'id': serialized.get('id'),
+            'student_name': serialized.get('user_name') or 'Student',
+            'student_phone': serialized.get('user_phone') or '',
+            'student_profile_photo': serialized.get('student_profile_photo'),
+            'category': serialized.get('category') or 'OTHER',
+            'category_display': serialized.get('category_display') or 'Other',
+            'description': serialized.get('notes') or '',
+            'evidence_photo': serialized.get('image_evidence'),
+            'latitude': serialized.get('latitude'),
+            'longitude': serialized.get('longitude'),
+            'live_location': serialized.get('live_location'),
+            'zone_name': serialized.get('zone_name') or 'Campus Grounds',
+            'triggered_at': serialized.get('triggered_at'),
+            'time_ago': serialized.get('time_ago') or '',
+            'status': serialized.get('status'),
+            'status_display': serialized.get('status_display'),
+            'is_active': serialized.get('is_active'),
+            'is_unacknowledged': serialized.get('is_unacknowledged'),
+            'officer_responses': serialized.get('officer_responses') or [],
         }

@@ -820,7 +820,7 @@ class MultiOrganisationSmartGuardTests(TestCase):
         with override_settings(DEBUG=True):
             html_res = self.anon_client.get(reverse('frontend-home'))
             self.assertEqual(html_res.status_code, 200)
-            self.assertIn(b'id="devQuickTestBar"', html_res.content)
+            self.assertNotIn(b'id="devQuickTestBar"', html_res.content)
             self.assertTrue(self.anon_client.get(reverse('auth-me')).data['dev_mode'])
 
     def test_notifications_recipients_isolation_mark_read_and_details(self):
@@ -1115,5 +1115,72 @@ class MultiOrganisationSmartGuardTests(TestCase):
                 self.assertGreaterEqual(risk_res['risk_score'], 5.0)
         finally:
             predictor._CATEGORY_MODEL, predictor._SEVERITY_MODEL, predictor._HOTSPOT_MODEL = orig_models
+
+    def test_guided_sos_category_description_optional_gps_and_simplified_ui(self):
+        # 1. Guided SOS with category, description, and GPS denied (no latitude/longitude) succeeds (201)
+        sos_no_gps = self.client_a_stu.post(
+            reverse('sos-trigger'),
+            {
+                'category': 'HARASSMENT',
+                'description': 'Followed near the library exit',
+            },
+            format='json',
+        )
+        self.assertEqual(sos_no_gps.status_code, 201)
+        self.assertEqual(sos_no_gps.data['category'], 'HARASSMENT')
+        self.assertEqual(sos_no_gps.data['category_display'], 'Threat or harassment')
+        self.assertEqual(sos_no_gps.data['notes'], 'Followed near the library exit')
+        self.assertIsNone(sos_no_gps.data['latitude'])
+        self.assertIsNone(sos_no_gps.data['longitude'])
+        sos_id = sos_no_gps.data['id']
+
+        # 2. Officers & Admin receive category + description in active list, notification details & overview
+        sec_active = self.client_a_sec.get(reverse('sos-active-list')).json()
+        matched_sec = next(x for x in sec_active if x['id'] == sos_id)
+        self.assertEqual(matched_sec['category'], 'HARASSMENT')
+        self.assertEqual(matched_sec['category_display'], 'Threat or harassment')
+        self.assertEqual(matched_sec['notes'], 'Followed near the library exit')
+
+        sec_notifs = self.client_a_sec.get(reverse('notifications-list')).json()['results']
+        notif = next(n for n in sec_notifs if n['sos_alert'] == sos_id)
+        self.assertEqual(notif['sos_details']['category_display'], 'Threat or harassment')
+        self.assertEqual(notif['sos_details']['description'], 'Followed near the library exit')
+
+        admin_overview = self.client_a_admin.get(reverse('organisation-sos-overview', args=[self.org_a.id])).json()
+        matched_admin = next(x for x in admin_overview['alerts'] if x['id'] == sos_id)
+        self.assertEqual(matched_admin['category_display'], 'Threat or harassment')
+        self.assertEqual(matched_admin['notes'], 'Followed near the library exit')
+
+        # 3. 2-minute re-alert cycle works cleanly when latitude/longitude are None
+        alert_obj = SOSAlert.objects.get(pk=sos_id)
+        SOSAlert.objects.filter(pk=sos_id).update(triggered_at=timezone.now() - timedelta(seconds=130))
+        res_cycle = run_sos_escalation_cycle(now=timezone.now())
+        self.assertEqual(res_cycle['realerted'], 1)
+        alert_obj.refresh_from_db()
+        self.assertEqual(alert_obj.realert_count, 1)
+
+        # 4. Simplified landing page, Guided SOS UI, and updated cache-bust query strings
+        home_html = self.anon_client.get(reverse('frontend-home')).content.decode('utf-8')
+        for expected in (
+            'Get Emergency Help',
+            'guidedSosOverlay',
+            'guidedSosStep1',
+            'guidedSosStep2',
+            'guidedSosStep3',
+            'guidedSosStep4',
+            'Medical emergency',
+            'Threat or harassment',
+            'Take or Choose Photo',
+            'Send SOS',
+            'Student Login',
+            'Security Login',
+            'Admin Login',
+            'style.css?v=20261206sand',
+            'app.js?v=20261206sand',
+        ):
+            self.assertIn(expected, home_html)
+        for removed in ('sos-type-pill', 'Silent SOS', 'portal-feature-list', 'Protect Every Campus'):
+            self.assertNotIn(removed, home_html)
+
 
 

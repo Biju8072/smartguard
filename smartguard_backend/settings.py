@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 
 import os
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 import dj_database_url
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -104,6 +105,8 @@ if DATABASE_URL:
             ssl_require=os.environ.get('DATABASE_SSL_REQUIRE', 'False').lower() in ('true', '1', 'yes'),
         )
     }
+elif not DEBUG:
+    raise ImproperlyConfigured('DATABASE_URL is required in production')
 else:
     DATABASES = {
         'default': {

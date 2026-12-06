@@ -559,21 +559,36 @@ class SOSAlertCreateView(APIView):
             )
 
         data = request.data.copy()
-        lat = data.get('latitude')
-        lng = data.get('longitude')
+        raw_lat = data.get('latitude')
+        raw_lng = data.get('longitude')
+        has_lat = raw_lat is not None and str(raw_lat).strip() != ''
+        has_lng = raw_lng is not None and str(raw_lng).strip() != ''
 
-        if lat is None or lng is None:
-            return Response({'error': 'Latitude and longitude are required for SOS'}, status=status.HTTP_400_BAD_REQUEST)
+        if has_lat != has_lng:
+            return Response({'error': 'Both latitude and longitude must be provided together.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            lat = float(lat)
-            lng = float(lng)
-        except ValueError:
-            return Response({'error': 'Invalid latitude or longitude format'}, status=status.HTTP_400_BAD_REQUEST)
+        if has_lat and has_lng:
+            try:
+                lat = float(raw_lat)
+                lng = float(raw_lng)
+            except (TypeError, ValueError):
+                return Response({'error': 'Invalid latitude or longitude format'}, status=status.HTTP_400_BAD_REQUEST)
+            data['latitude'] = lat
+            data['longitude'] = lng
+            zone = find_nearest_zone(lat, lng, active_org)
+            if zone:
+                data['zone'] = zone.id
+        else:
+            data['latitude'] = None
+            data['longitude'] = None
 
-        zone = find_nearest_zone(lat, lng, active_org)
-        if zone:
-            data['zone'] = zone.id
+        raw_cat = (data.get('category') or '').strip()
+        if raw_cat:
+            cat_map = {k.lower(): k for k, _ in SOSAlert.CATEGORY_CHOICES}
+            cat_map.update({lbl.lower(): k for k, lbl in SOSAlert.CATEGORY_CHOICES})
+            data['category'] = cat_map.get(raw_cat.lower(), 'OTHER')
+        else:
+            data['category'] = 'OTHER'
 
         if not data.get('notes') and data.get('description'):
             data['notes'] = data.get('description')

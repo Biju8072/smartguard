@@ -135,22 +135,27 @@ def _get_org_alert_recipients(organisation) -> list:
 def _build_sos_message(sos_alert: SOSAlert, round_num: int, distance_meters=None) -> str:
     org = sos_alert.organisation
     zone_label = sos_alert.zone.name if sos_alert.zone else 'Campus Grounds'
-    osm_link = (
-        f"https://www.openstreetmap.org/?mlat={sos_alert.latitude:.5f}"
-        f"&mlon={sos_alert.longitude:.5f}#map=18/{sos_alert.latitude:.5f}/{sos_alert.longitude:.5f}"
-    )
+    if sos_alert.latitude is not None and sos_alert.longitude is not None:
+        location_line = (
+            f"Map: https://www.openstreetmap.org/?mlat={sos_alert.latitude:.5f}"
+            f"&mlon={sos_alert.longitude:.5f}#map=18/{sos_alert.latitude:.5f}/{sos_alert.longitude:.5f}"
+        )
+    else:
+        location_line = "Location: Live GPS not shared"
     prefix = (
         "🚨 SMARTGUARD SOS ALERT"
         if round_num == 0
         else f"⚠️ UNACKNOWLEDGED SOS RE-ALERT (#{round_num})"
     )
     dist_line = f"\nInformational distance from post: {int(round(distance_meters))} m" if distance_meters is not None else ""
+    cat_label = sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else (sos_alert.category or 'Other')
+    desc_line = f"\nDetails: {sos_alert.notes[:140]}" if sos_alert.notes else ""
     return (
         f"{prefix} (#SOS-{sos_alert.id})\n"
         f"Organisation: {org.name} ({org.organisation_code})\n"
         f"Caller: {sos_alert.user_name or 'Campus Member'} ({sos_alert.user_phone or 'No phone'})\n"
-        f"Type: {sos_alert.alert_type} | Zone: {zone_label}{dist_line}\n"
-        f"Map: {osm_link}"
+        f"Category: {cat_label} | Zone: {zone_label}{dist_line}{desc_line}\n"
+        f"{location_line}"
     )
 
 
@@ -269,14 +274,15 @@ def notify_initial_sos(sos_alert: SOSAlert, now=None) -> list:
 
     if attempts:
         zone_label = sos_alert.zone.name if sos_alert.zone else 'Campus Grounds'
+        cat_label = sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else 'Emergency'
         recipient_users = User.objects.filter(
             id__in=[a.recipient_user_id for a in attempts if a.recipient_user_id]
         )
         create_sos_notifications(
             sos_alert,
             'SOS_NEW',
-            f"Emergency SOS (#SOS-{sos_alert.id})",
-            f"{sos_alert.user_name or 'Student'} triggered an SOS at {zone_label}.",
+            f"{cat_label} SOS (#SOS-{sos_alert.id})",
+            f"{sos_alert.user_name or 'Student'} reported {cat_label} ({zone_label}).",
             recipient_users,
         )
 
