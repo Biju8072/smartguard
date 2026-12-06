@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 from datetime import timedelta
+from unittest.mock import patch
 from PIL import Image
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -1348,6 +1350,153 @@ class MultiOrganisationSmartGuardTests(TestCase):
             format='multipart',
         )
         self.assertEqual(pend_res.status_code, 403)
+
+    def test_logging_config_routes_django_and_safety_api_errors_to_stderr(self):
+        from django.conf import settings
+
+        logging_cfg = getattr(settings, 'LOGGING', {})
+        self.assertIn('console', logging_cfg.get('handlers', {}))
+        console_handler = logging_cfg['handlers']['console']
+        self.assertEqual(console_handler.get('stream'), 'ext://sys.stderr')
+        self.assertEqual(console_handler.get('level'), 'ERROR')
+        self.assertFalse(console_handler.get('filters'))
+
+        for logger_name in ('django', 'django.request', 'safety_api'):
+            cfg = logging_cfg.get('loggers', {}).get(logger_name, {})
+            self.assertEqual(cfg.get('level'), 'ERROR')
+            self.assertIn('console', cfg.get('handlers', []))
+
+        with override_settings(DEBUG=False):
+            with self.assertLogs('safety_api', level='ERROR') as cm:
+                try:
+                    raise ValueError('Simulated production stderr failure')
+                except ValueError:
+                    logging.getLogger('safety_api.views').exception('Production traceback test')
+            joined = '\n'.join(cm.output)
+            self.assertIn('Production traceback test', joined)
+            self.assertIn('ValueError: Simulated production stderr failure', joined)
+
+    def test_sos_create_exception_logs_context_without_secrets_and_returns_500(self):
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16), color=(220, 38, 38)).save(buf, format='PNG')
+        png_bytes = buf.getvalue()
+        photo = SimpleUploadedFile('evidence.png', png_bytes, content_type='image/png')
+
+        with patch('safety_api.serializers.SOSAlertSerializer.save', side_effect=RuntimeError('Simulated DB write error')):
+            with self.assertLogs('safety_api', level='ERROR') as cm:
+                res = self.client_a_stu.post(
+                    reverse('sos-trigger'),
+                    {
+                        'latitude': '10.9362',
+                        'longitude': '76.7441',
+                        'category': 'MEDICAL',
+                        'notes': 'Unexpected error test',
+                        'image_evidence': photo,
+                    },
+                    format='multipart',
+                )
+
+        self.assertEqual(res.status_code, 500)
+        self.assertIn('error', res.json())
+        log_output = '\n'.join(cm.output)
+        self.assertIn('SOS create failed', log_output)
+        self.assertIn(f'user_id={self.stu_a.id}', log_output)
+        self.assertIn(f'organisation_id={self.org_a.id}', log_output)
+        for field_name in ('category', 'image_evidence', 'latitude', 'longitude', 'notes'):
+            self.assertIn(field_name, log_output)
+        self.assertIn('RuntimeError: Simulated DB write error', log_output)
+        self.assertNotIn('SafePassword123', log_output)
+        self.assertNotIn('IHDR', log_output)
+
+    def test_sos_notification_failure_logs_separately_and_returns_201(self):
+        before_count = SOSAlert.objects.filter(organisation=self.org_a, user=self.stu_a).count()
+        with patch('safety_api.escalation.create_sos_notifications', side_effect=RuntimeError('Notification broker offline')):
+            with self.assertLogs('safety_api', level='ERROR') as cm:
+                res = self.client_a_stu.post(
+                    reverse('sos-trigger'),
+                    {
+                        'latitude': '10.9362',
+                        'longitude': '76.7441',
+                        'category': 'FIRE',
+                        'notes': 'Alarm near lab',
+                    },
+                    format='json',
+                )
+
+        self.assertEqual(res.status_code, 201)
+        payload = res.json()
+        self.assertEqual(SOSAlert.objects.filter(organisation=self.org_a, user=self.stu_a).count(), before_count + 1)
+        self.assertTrue(SOSAlert.objects.filter(pk=payload['id'], category='FIRE', notes='Alarm near lab').exists())
+        self.assertEqual(payload['notified_recipients_count'], 0)
+
+        log_output = '\n'.join(cm.output)
+        self.assertIn('SOS notification failed', log_output)
+        self.assertIn(f'sos_id={payload["id"]}', log_output)
+        self.assertIn(f'user_id={self.stu_a.id}', log_output)
+        self.assertIn(f'organisation_id={self.org_a.id}', log_output)
+        self.assertIn('RuntimeError: Notification broker offline', log_output)
+
+    def test_sos_edge_cases_zero_officers_missing_category_no_photo_no_gps(self):
+        zero_org = Organisation.objects.create(
+            name='Zero Officer Campus',
+            organisation_code='ZOC001',
+            organisation_type='UNIVERSITY',
+        )
+        zero_stu = User.objects.create_user(username='zero_stu', password='SafePassword123')
+        UserProfile.objects.create(user=zero_stu, role='STUDENT', organisation=zero_org)
+        OrganisationMembership.objects.create(user=zero_stu, organisation=zero_org, role='STUDENT', status='APPROVED')
+
+        # Pending officer should NOT be treated as an approved recipient
+        pend_off = User.objects.create_user(username='zero_pend_off', password='SafePassword123')
+        UserProfile.objects.create(user=pend_off, role='SECURITY', organisation=zero_org)
+        OrganisationMembership.objects.create(user=pend_off, organisation=zero_org, role='SECURITY', status='PENDING')
+
+        zero_client = APIClient()
+        zero_client.force_authenticate(user=zero_stu)
+
+        # Case A: Zero approved officers + omitted category, photo, and GPS
+        res_a = zero_client.post(
+            reverse('sos-trigger'),
+            {'description': 'Need assistance with zero officers online'},
+            format='json',
+        )
+        self.assertEqual(res_a.status_code, 201)
+        data_a = res_a.json()
+        self.assertEqual(data_a['category'], 'OTHER')
+        self.assertIsNone(data_a['image_evidence'])
+        self.assertIsNone(data_a['latitude'])
+        self.assertIsNone(data_a['longitude'])
+        self.assertEqual(data_a['notified_recipients_count'], 0)
+        self.assertEqual(data_a['nearest_officers_count'], 0)
+        self.assertEqual(data_a['notes'], 'Need assistance with zero officers online')
+        self.assertFalse(Notification.objects.filter(sos_alert_id=data_a['id']).exists())
+
+        # Case B: Multipart FormData with empty/placeholder strings for category, photo, and GPS
+        res_b = zero_client.post(
+            reverse('sos-trigger'),
+            {
+                'category': '',
+                'image_evidence': '',
+                'latitude': 'null',
+                'longitude': 'undefined',
+                'notes': 'Empty form fields check',
+            },
+            format='multipart',
+        )
+        self.assertEqual(res_b.status_code, 201)
+        data_b = res_b.json()
+        self.assertEqual(data_b['category'], 'OTHER')
+        self.assertIsNone(data_b['image_evidence'])
+        self.assertIsNone(data_b['latitude'])
+        self.assertIsNone(data_b['longitude'])
+
+        # Case C: Non-finite coordinates cleanly return 400 (never 500)
+        res_nan = zero_client.post(
+            reverse('sos-trigger'),
+            {'latitude': 'NaN', 'longitude': '76.7441', 'category': 'MEDICAL', 'notes': 'Bad coords'},
+            format='json',
+        )
+        self.assertEqual(res_nan.status_code, 400)
 
 
 

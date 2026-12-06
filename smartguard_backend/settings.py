@@ -248,4 +248,40 @@ SOS_OFFICER_LOCATION_MAX_AGE_MINUTES = int(os.environ.get('SOS_OFFICER_LOCATION_
 SOS_REALERT_INTERVAL_SECONDS = int(os.environ.get('SOS_REALERT_INTERVAL_SECONDS', '120'))
 SOS_MAX_REALERTS = int(os.environ.get('SOS_MAX_REALERTS', '3'))
 SOS_RATE_LIMIT_MAX = int(os.environ.get('SOS_RATE_LIMIT_MAX', '5'))
+
+# Server error logging: stream ERROR+ and full tracebacks to stderr in all environments (including DEBUG=False)
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '%(asctime)s [%(levelname)s] %(name)s (%(pathname)s:%(lineno)d): %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'stream': 'ext://sys.stderr',
+            'level': 'ERROR',
+            'formatter': 'verbose',
+        },
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'safety_api': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+    },
+}
 SOS_RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get('SOS_RATE_LIMIT_WINDOW_SECONDS', '300'))

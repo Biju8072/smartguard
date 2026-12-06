@@ -26,8 +26,8 @@ def create_sos_notifications(sos_alert, notification_type: str, title: str, mess
     membership in `sos_alert.organisation`. Never notifies pending, rejected,
     removed, inactive, or cross-organisation users.
     """
-    org = sos_alert.organisation
-    if not org or not recipients:
+    org = getattr(sos_alert, 'organisation', None)
+    if not sos_alert or not org or not recipients:
         return []
 
     candidate_ids = {u.id for u in recipients if u and u.is_active}
@@ -51,8 +51,8 @@ def create_sos_notifications(sos_alert, notification_type: str, title: str, mess
             organisation=org,
             notification_type=notification_type,
             sos_alert=sos_alert,
-            title=title[:160],
-            message=message,
+            title=(title or 'SmartGuard Alert')[:160],
+            message=message or '',
         )
         for uid in approved_ids
     ]
@@ -65,8 +65,8 @@ def dispatch_sos_status_notifications(sos_alert, action: str, acting_user=None):
     - Notifies all approved Security Officers & Org Admins in the same org
     - Notifies the triggering student (if still approved member of that org)
     """
-    org = sos_alert.organisation
-    if not org:
+    org = getattr(sos_alert, 'organisation', None)
+    if not sos_alert or not org:
         return []
 
     actor_label = (

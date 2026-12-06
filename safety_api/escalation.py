@@ -40,6 +40,8 @@ def find_nearest_security_officers(organisation, lat: float, lon: float, max_age
     """
     if not organisation or lat is None or lon is None:
         return []
+    if not (math.isfinite(float(lat)) and math.isfinite(float(lon))):
+        return []
 
     now = now or timezone.now()
     if max_age_minutes is None:
@@ -79,6 +81,10 @@ def find_nearest_security_officers(organisation, lat: float, lon: float, max_age
             continue
         seen_users.add(m.user_id)
 
+        if m.latitude is None or m.longitude is None:
+            continue
+        if not (math.isfinite(float(m.latitude)) and math.isfinite(float(m.longitude))):
+            continue
         dist_m = round(haversine_meters(float(lat), float(lon), float(m.latitude), float(m.longitude)), 1)
         ranked.append({
             'officer_id': m.user_id,
@@ -148,7 +154,7 @@ def _build_sos_message(sos_alert: SOSAlert, round_num: int, distance_meters=None
         else f"⚠️ UNACKNOWLEDGED SOS RE-ALERT (#{round_num})"
     )
     dist_line = f"\nInformational distance from post: {int(round(distance_meters))} m" if distance_meters is not None else ""
-    cat_label = sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else (sos_alert.category or 'Other')
+    cat_label = (sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else '') or sos_alert.category or 'Other'
     desc_line = f"\nDetails: {sos_alert.notes[:140]}" if sos_alert.notes else ""
     return (
         f"{prefix} (#SOS-{sos_alert.id})\n"
@@ -274,7 +280,7 @@ def notify_initial_sos(sos_alert: SOSAlert, now=None) -> list:
 
     if attempts:
         zone_label = sos_alert.zone.name if sos_alert.zone else 'Campus Grounds'
-        cat_label = sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else 'Emergency'
+        cat_label = (sos_alert.get_category_display() if hasattr(sos_alert, 'get_category_display') else '') or sos_alert.category or 'Emergency'
         recipient_users = User.objects.filter(
             id__in=[a.recipient_user_id for a in attempts if a.recipient_user_id]
         )

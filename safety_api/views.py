@@ -1,3 +1,5 @@
+import logging
+import math
 import mimetypes
 import os
 from datetime import datetime, timedelta
@@ -37,6 +39,8 @@ from .notifications import dispatch_sos_status_notifications
 from .services import provision_organisation_defaults, seed_platform_demo_data
 from .ml.predictor import classify_incident_text, predict_zone_risk
 
+logger = logging.getLogger(__name__)
+
 
 def calculate_distance(lat1, lon1, lat2, lon2):
     """Haversine formula to compute distance in meters between two lat/lon coordinates."""
@@ -45,7 +49,9 @@ def calculate_distance(lat1, lon1, lat2, lon2):
 
 def find_nearest_zone(lat, lon, organisation):
     """Finds the nearest active campus zone strictly within `organisation`."""
-    if not organisation:
+    if not organisation or lat is None or lon is None:
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon)):
         return None
     zones = CampusZone.objects.filter(organisation=organisation, is_active=True)
     if not zones.exists():
@@ -54,6 +60,10 @@ def find_nearest_zone(lat, lon, organisation):
     best_zone = None
     min_dist = float('inf')
     for z in zones:
+        if z.latitude is None or z.longitude is None:
+            continue
+        if not (math.isfinite(z.latitude) and math.isfinite(z.longitude)):
+            continue
         dist = calculate_distance(lat, lon, z.latitude, z.longitude)
         if dist < min_dist:
             min_dist = dist
@@ -536,94 +546,141 @@ class SOSAlertCreateView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request):
-        active_org, _, _, err_resp = _require_org_member(request)
-        if err_resp:
-            return err_resp
+        active_org = None
+        field_names = []
+        try:
+            active_org, _, _, err_resp = _require_org_member(request)
+            if err_resp:
+                return err_resp
 
-        # Per-student SOS submission rate limit within the organisation
-        max_sos = int(getattr(settings, 'SOS_RATE_LIMIT_MAX', 5))
-        window_secs = int(getattr(settings, 'SOS_RATE_LIMIT_WINDOW_SECONDS', 300))
-        cutoff = timezone.now() - timedelta(seconds=window_secs)
-        recent_count = SOSAlert.objects.filter(
-            organisation=active_org,
-            user=request.user,
-            triggered_at__gte=cutoff,
-        ).count()
-        if recent_count >= max_sos:
-            return Response(
-                {
-                    'error': f'Rate limit reached: maximum {max_sos} SOS alerts allowed per {max(1, window_secs // 60)} minutes. Please wait or call your campus emergency number.',
-                    'code': 'SOS_RATE_LIMITED',
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+            # Per-student SOS submission rate limit within the organisation
+            max_sos = int(getattr(settings, 'SOS_RATE_LIMIT_MAX', 5))
+            window_secs = int(getattr(settings, 'SOS_RATE_LIMIT_WINDOW_SECONDS', 300))
+            cutoff = timezone.now() - timedelta(seconds=window_secs)
+            recent_count = SOSAlert.objects.filter(
+                organisation=active_org,
+                user=request.user,
+                triggered_at__gte=cutoff,
+            ).count()
+            if recent_count >= max_sos:
+                return Response(
+                    {
+                        'error': f'Rate limit reached: maximum {max_sos} SOS alerts allowed per {max(1, window_secs // 60)} minutes. Please wait or call your campus emergency number.',
+                        'code': 'SOS_RATE_LIMITED',
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
 
-        data = {k: request.data.get(k) for k in request.data.keys()}
-        raw_lat = data.get('latitude')
-        raw_lng = data.get('longitude')
-        has_lat = raw_lat is not None and str(raw_lat).strip() != ''
-        has_lng = raw_lng is not None and str(raw_lng).strip() != ''
+            field_names = sorted(str(k) for k in request.data.keys())
+            data = {k: request.data.get(k) for k in request.data.keys()}
 
-        if has_lat != has_lng:
-            return Response({'error': 'Both latitude and longitude must be provided together.'}, status=status.HTTP_400_BAD_REQUEST)
+            # Treat empty/placeholder photo strings or null as no uploaded photo,
+            # while still keeping real UploadedFile instances (even 0-byte) for serializer checks.
+            if 'image_evidence' in data:
+                raw_img = data['image_evidence']
+                if raw_img is None or (isinstance(raw_img, str) and raw_img.strip().lower() in ('', 'null', 'none', 'undefined')):
+                    data.pop('image_evidence', None)
 
-        if has_lat and has_lng:
-            try:
-                lat = float(raw_lat)
-                lng = float(raw_lng)
-            except (TypeError, ValueError):
-                return Response({'error': 'Invalid latitude or longitude format'}, status=status.HTTP_400_BAD_REQUEST)
-            data['latitude'] = lat
-            data['longitude'] = lng
-            zone = find_nearest_zone(lat, lng, active_org)
-            if zone:
-                data['zone'] = zone.id
-        else:
-            data['latitude'] = None
-            data['longitude'] = None
+            raw_lat = data.get('latitude')
+            raw_lng = data.get('longitude')
+            null_tokens = {'', 'null', 'none', 'undefined'}
+            has_lat = raw_lat is not None and str(raw_lat).strip().lower() not in null_tokens
+            has_lng = raw_lng is not None and str(raw_lng).strip().lower() not in null_tokens
 
-        raw_cat = (data.get('category') or '').strip()
-        if raw_cat:
-            cat_map = {k.lower(): k for k, _ in SOSAlert.CATEGORY_CHOICES}
-            cat_map.update({lbl.lower(): k for k, lbl in SOSAlert.CATEGORY_CHOICES})
-            if raw_cat.lower() in cat_map:
-                data['category'] = cat_map[raw_cat.lower()]
+            if has_lat != has_lng:
+                return Response({'error': 'Both latitude and longitude must be provided together.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if has_lat and has_lng:
+                try:
+                    lat = float(raw_lat)
+                    lng = float(raw_lng)
+                except (TypeError, ValueError):
+                    return Response({'error': 'Invalid latitude or longitude format'}, status=status.HTTP_400_BAD_REQUEST)
+                if not (math.isfinite(lat) and math.isfinite(lng)) or not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+                    return Response({'error': 'Invalid latitude or longitude coordinates'}, status=status.HTTP_400_BAD_REQUEST)
+                data['latitude'] = lat
+                data['longitude'] = lng
+                zone = find_nearest_zone(lat, lng, active_org)
+                if zone:
+                    data['zone'] = zone.id
             else:
-                return Response({'category': ['Please choose what happened (valid emergency category required).']}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            data['category'] = 'OTHER'
+                data['latitude'] = None
+                data['longitude'] = None
 
-        if not data.get('notes') and data.get('description'):
-            data['notes'] = data.get('description')
+            raw_cat_val = data.get('category')
+            raw_cat = raw_cat_val.strip() if isinstance(raw_cat_val, str) else ('' if raw_cat_val is None else str(raw_cat_val).strip())
+            if raw_cat:
+                cat_map = {k.lower(): k for k, _ in SOSAlert.CATEGORY_CHOICES}
+                cat_map.update({lbl.lower(): k for k, lbl in SOSAlert.CATEGORY_CHOICES})
+                if raw_cat.lower() in cat_map:
+                    data['category'] = cat_map[raw_cat.lower()]
+                else:
+                    return Response({'category': ['Please choose what happened (valid emergency category required).']}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                data['category'] = 'OTHER'
 
-        if not data.get('user_name'):
-            data['user_name'] = (request.user.get_full_name() or request.user.username or '')[:100]
-        else:
-            data['user_name'] = str(data['user_name']).strip()[:100]
+            if data.get('notes') is None or str(data.get('notes')).strip() == '':
+                desc_val = data.get('description')
+                data['notes'] = '' if desc_val is None else str(desc_val)
 
-        if not data.get('user_phone'):
-            profile = getattr(request.user, 'profile', None)
-            data['user_phone'] = (profile.phone_number if profile else '')[:20]
-        else:
-            data['user_phone'] = str(data['user_phone']).strip()[:20]
+            if not data.get('user_name'):
+                data['user_name'] = (request.user.get_full_name() or request.user.username or '')[:100]
+            else:
+                data['user_name'] = str(data['user_name']).strip()[:100]
 
-        data['is_active'] = True
-        data['status'] = 'ACTIVE'
+            if not data.get('user_phone'):
+                profile = getattr(request.user, 'profile', None)
+                data['user_phone'] = ((profile.phone_number if profile else '') or '')[:20]
+            else:
+                data['user_phone'] = str(data['user_phone']).strip()[:20]
 
-        serializer = SOSAlertSerializer(data=data, context={'request': request, 'own_sos': True})
-        if serializer.is_valid():
+            data['is_active'] = True
+            data['status'] = 'ACTIVE'
+
+            serializer = SOSAlertSerializer(data=data, context={'request': request, 'own_sos': True})
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
             alert = serializer.save(organisation=active_org, user=request.user)
-            owned_ids = request.session.get('owned_sos_ids', [])
-            if alert.id not in owned_ids:
-                owned_ids.append(alert.id)
-                request.session['owned_sos_ids'] = owned_ids[-10:]
+            if hasattr(request, 'session') and request.session is not None:
+                owned_ids = request.session.get('owned_sos_ids', [])
+                if alert.id not in owned_ids:
+                    owned_ids.append(alert.id)
+                    request.session['owned_sos_ids'] = owned_ids[-10:]
             log_audit(request, 'SOS_TRIGGERED', organisation=active_org, target_type='SOSAlert', target_id=alert.id)
-            attempts = notify_initial_sos(alert)
+
+            attempts = []
+            try:
+                attempts = notify_initial_sos(alert)
+            except Exception:
+                logger.exception(
+                    'SOS notification failed (sos_id=%s, user_id=%s, organisation_id=%s, fields=%s)',
+                    getattr(alert, 'id', None),
+                    getattr(request.user, 'id', None),
+                    getattr(active_org, 'id', None),
+                    field_names,
+                )
+
             resp_data = SOSAlertSerializer(alert, context={'request': request, 'own_sos': True}).data
-            resp_data['notified_recipients_count'] = len(attempts)
+            resp_data['notified_recipients_count'] = len(attempts or [])
             resp_data['nearest_officers_count'] = len(alert.nearest_officers_snapshot or [])
             return Response(resp_data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            if not field_names:
+                try:
+                    field_names = sorted(str(k) for k in request.data.keys())
+                except Exception:
+                    field_names = []
+            logger.exception(
+                'SOS create failed (user_id=%s, organisation_id=%s, fields=%s)',
+                getattr(getattr(request, 'user', None), 'id', None),
+                getattr(active_org, 'id', None),
+                field_names,
+            )
+            return Response(
+                {'error': 'Unable to create SOS alert right now. Please try again or call campus security.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 
 class SOSAlertActiveListView(APIView):
